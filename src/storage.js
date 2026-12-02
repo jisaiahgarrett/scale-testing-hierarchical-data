@@ -1,14 +1,20 @@
 import { PrismaClient } from '@prisma/client';
+import { decodeNodes, encodeNodes } from './protobuf.js';
 
 export const prisma = new PrismaClient();
-export const storageFormats = ['adjacency'];
+export const storageFormats = ['adjacency', 'protobuf'];
 
 export function prepareHierarchy(nodes, storage = 'adjacency') {
   if (!storageFormats.includes(storage)) throw new Error(`Unsupported storage format: ${storage}`);
-  return { nodes, storage, nodeCount: nodes.length };
+  const nodeCount = nodes.length;
+  if (storage === 'protobuf') return { payload: encodeNodes(nodes), storage, nodeCount };
+  return { nodes, storage, nodeCount };
 }
 
-export function writeHierarchy({ nodes, storage, nodeCount }, db = prisma) {
+export function writeHierarchy({ nodes, payload, storage, nodeCount }, db = prisma) {
+  if (storage === 'protobuf') {
+    return db.hierarchy.create({ data: { storage, nodeCount, protobuf: { create: { payload } } } });
+  }
   return db.$transaction(async tx => {
     const hierarchy = await tx.hierarchy.create({ data: { storage, nodeCount } });
     for (let offset = 0; offset < nodes.length; offset += 5000) {
@@ -25,10 +31,22 @@ export function readHierarchy(id, db = prisma) {
   return db.hierarchy.findUnique({ where: { id } });
 }
 
-export function readNodes(hierarchy, db = prisma) {
+export async function readNodes(hierarchy, db = prisma) {
+  if (hierarchy.storage === 'protobuf') return decodeNodes(await readProtobuf(hierarchy, db));
   return db.adjacencyNode.findMany({
     where: { hierarchyId: hierarchy.id },
     orderBy: { sortOrder: 'asc' },
     select: { id: true, parentId: true, label: true, description: true, sortOrder: true },
   });
+}
+
+export async function readProtobuf(hierarchy, db = prisma) {
+  if (hierarchy.storage === 'protobuf') {
+    const { payload } = await db.protobufHierarchy.findUniqueOrThrow({
+      where: { hierarchyId: hierarchy.id },
+      select: { payload: true },
+    });
+    return payload;
+  }
+  return encodeNodes(await readNodes(hierarchy, db));
 }
