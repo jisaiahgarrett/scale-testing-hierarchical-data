@@ -1,20 +1,21 @@
 import { PrismaClient } from '@prisma/client';
+import { decodeNodes, encodeNodes } from './protobuf.js';
 
 export const prisma = new PrismaClient();
-export const storageFormats = ['adjacency', 'json'];
+export const storageFormats = ['adjacency', 'protobuf', 'json'];
 
 export function prepareHierarchy(nodes, storage = 'adjacency') {
   if (!storageFormats.includes(storage)) throw new Error(`Unsupported storage format: ${storage}`);
-  if (storage === 'json') {
-    return { jsonText: JSON.stringify(nodes), storage, nodeCount: nodes.length };
-  }
-  return { nodes, storage, nodeCount: nodes.length };
+  const nodeCount = nodes.length;
+  if (storage === 'protobuf') return { payload: encodeNodes(nodes), storage, nodeCount };
+  if (storage === 'json') return { payload: JSON.stringify(nodes), storage, nodeCount };
+  return { nodes, storage, nodeCount };
 }
 
-export function writeHierarchy({ nodes, jsonText, storage, nodeCount }, db = prisma) {
-  if (storage === 'json') {
+export function writeHierarchy({ nodes, payload, storage, nodeCount }, db = prisma) {
+  if (storage === 'json' || storage === 'protobuf') {
     return db.hierarchy.create({
-      data: { storage, nodeCount, json: { create: { payload: jsonText } } },
+      data: { storage, nodeCount, [storage]: { create: { payload } } },
     });
   }
   return db.$transaction(async tx => {
@@ -41,9 +42,21 @@ export async function readNodes(hierarchy, db = prisma) {
     });
     return JSON.parse(payload);
   }
+  if (hierarchy.storage === 'protobuf') return decodeNodes(await readProtobuf(hierarchy, db));
   return db.adjacencyNode.findMany({
     where: { hierarchyId: hierarchy.id },
     orderBy: { sortOrder: 'asc' },
     select: { id: true, parentId: true, label: true, description: true, sortOrder: true },
   });
+}
+
+export async function readProtobuf(hierarchy, db = prisma) {
+  if (hierarchy.storage === 'protobuf') {
+    const { payload } = await db.protobufHierarchy.findUniqueOrThrow({
+      where: { hierarchyId: hierarchy.id },
+      select: { payload: true },
+    });
+    return payload;
+  }
+  return encodeNodes(await readNodes(hierarchy, db));
 }
