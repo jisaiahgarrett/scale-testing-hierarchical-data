@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_DB: hierarchy
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: benchmark
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "benchmark", "-d", "hierarchy"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  schema:
+    build:
+      context: .
+      target: application
+    environment:
+      DATABASE_URL: postgresql://benchmark:benchmark@db:5432/hierarchy
+    command: ["npm", "run", "db:push"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      target: application
+    environment:
+      DATABASE_URL: postgresql://benchmark:benchmark@db:5432/hierarchy
+      HOST: 0.0.0.0
+      PORT: 3000
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  benchmark:
+    profiles: ["benchmark"]
+    build:
+      context: .
+      target: benchmark
+    environment:
+      DATABASE_URL: postgresql://benchmark:benchmark@db:5432/hierarchy
+      BENCHMARK_URL: http://app:3000
+    volumes:
+      - ./results:/app/results
+    init: true
+    shm_size: 1gb
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
