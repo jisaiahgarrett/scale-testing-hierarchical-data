@@ -71,7 +71,7 @@ test('benchmark command records every full-hierarchy read and import against an 
       const baseline = reads.find(read => read.variant === trial.variant);
       assert.equal(trial.metrics.uncompressedBytes, baseline.metrics.uncompressedBytes);
       const { server, network, browser } = trial.timings;
-      for (const stage of ['responseJsonParseMs', 'apolloResultProcessingMs', 'dataToFirstRowsMs']) {
+      for (const stage of ['responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs', 'dataToFirstRowsMs']) {
         assert.ok(Number.isFinite(browser?.[stage]) && browser[stage] >= 0, `${trial.variant}: ${stage}`);
       }
       for (const stage of ['base64DecodeMs', 'protobufDecodeMs']) {

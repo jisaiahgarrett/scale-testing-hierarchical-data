@@ -9,9 +9,11 @@ import { createBrowserReadTiming } from './read-timing.js';
 import './styles.css';
 
 const readTiming = createBrowserReadTiming();
+const cache = new InMemoryCache({ typePolicies: { Node: { keyFields: false } } });
+readTiming?.instrumentCache(cache);
 const client = new ApolloClient({
   link: new HttpLink({ uri: '/graphql', fetch: readTiming?.timedFetch }),
-  cache: new InMemoryCache({ typePolicies: { Node: { keyFields: false } } }),
+  cache,
 });
 
 const hierarchyQuery = gql(hierarchyOperation);

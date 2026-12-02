@@ -4,6 +4,7 @@ export function createBrowserReadTiming() {
   const timings = {
     responseJsonParseMs: null,
     apolloResultProcessingMs: null,
+    apolloCacheWriteMs: null,
     base64DecodeMs: null,
     protobufDecodeMs: null,
     storedJsonParseMs: null,
@@ -59,5 +60,20 @@ export function createBrowserReadTiming() {
     }
   }
 
-  return { measure, timedFetch, markDataAvailable };
+  function instrumentCache(cache) {
+    const write = cache.write;
+    cache.write = function (...args) {
+      if (responseParsedAt === null || timings.dataAvailableAtMs !== null) {
+        return write.apply(this, args);
+      }
+      const startedAt = performance.now();
+      try {
+        return write.apply(this, args);
+      } finally {
+        timings.apolloCacheWriteMs = (timings.apolloCacheWriteMs ?? 0) + (performance.now() - startedAt);
+      }
+    };
+  }
+
+  return { measure, timedFetch, markDataAvailable, instrumentCache };
 }
