@@ -1,0 +1,56 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Hierarchy {
+  id        String          @id @default(uuid()) @db.Uuid
+  nodeCount Int
+  storage   String
+  nodes     AdjacencyNode[]
+  json      JsonHierarchy?
+  protobuf  ProtobufHierarchy?
+  ltree     LtreeNode[]
+}
+
+model LtreeNode {
+  hierarchyId String                      @db.Uuid
+  hierarchy   Hierarchy                   @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  path        Unsupported("public.ltree")
+  label       String
+  description String?
+  sortOrder   Int
+
+  @@id([hierarchyId, sortOrder])
+}
+
+model ProtobufHierarchy {
+  hierarchyId String    @id @db.Uuid
+  hierarchy   Hierarchy @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  payload     Bytes
+}
+
+model AdjacencyNode {
+  hierarchyId String         @db.Uuid
+  hierarchy   Hierarchy      @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  id          Int
+  parentId    Int?
+  parent      AdjacencyNode? @relation("Parent", fields: [hierarchyId, parentId], references: [hierarchyId, id], onDelete: NoAction, onUpdate: NoAction)
+  children    AdjacencyNode[] @relation("Parent")
+  label       String
+  description String?
+  sortOrder   Int
+
+  @@id([hierarchyId, id])
+  @@index([hierarchyId, sortOrder])
+}
+
+model JsonHierarchy {
+  hierarchyId String    @id @db.Uuid
+  hierarchy   Hierarchy @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  payload     String    @db.Text
+}
