@@ -19,10 +19,15 @@ export function hierarchyVariables(id, format) {
   return { id, typed: format === 'typed', protobuf: format === 'protobuf', paths: format === 'path', text: format === 'text' };
 }
 
-export function hierarchyNodes(hierarchy) {
-  if (hierarchy?.jsonText !== undefined) return JSON.parse(hierarchy.jsonText);
-  if (hierarchy?.paths) return fromPathRecords(hierarchy.paths);
-  if (hierarchy?.protobuf) return decodeNodes(bytesFromBase64(hierarchy.protobuf));
+export function hierarchyNodes(hierarchy, measure = (_stage, operation) => operation()) {
+  if (hierarchy?.jsonText !== undefined) {
+    return measure('storedJsonParseMs', () => JSON.parse(hierarchy.jsonText));
+  }
+  if (hierarchy?.paths) return measure('pathConversionMs', () => fromPathRecords(hierarchy.paths));
+  if (hierarchy?.protobuf) {
+    const bytes = measure('base64DecodeMs', () => bytesFromBase64(hierarchy.protobuf));
+    return measure('protobufDecodeMs', () => decodeNodes(bytes));
+  }
   return hierarchy?.nodes;
 }
 

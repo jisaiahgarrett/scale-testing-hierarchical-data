@@ -70,7 +70,22 @@ test('benchmark command records every full-hierarchy read and import against an 
       }
       const baseline = reads.find(read => read.variant === trial.variant);
       assert.equal(trial.metrics.uncompressedBytes, baseline.metrics.uncompressedBytes);
-      const { server, network } = trial.timings;
+      const { server, network, browser } = trial.timings;
+      for (const stage of ['responseJsonParseMs', 'apolloResultProcessingMs', 'dataToFirstRowsMs']) {
+        assert.ok(Number.isFinite(browser?.[stage]) && browser[stage] >= 0, `${trial.variant}: ${stage}`);
+      }
+      for (const stage of ['base64DecodeMs', 'protobufDecodeMs']) {
+        if (trial.variant.endsWith('/protobuf')) {
+          assert.ok(Number.isFinite(browser[stage]) && browser[stage] >= 0, `${trial.variant}: ${stage}`);
+        } else {
+          assert.equal(browser[stage], null);
+        }
+      }
+      if (trial.variant === 'ltree/path') {
+        assert.ok(Number.isFinite(browser.pathConversionMs) && browser.pathConversionMs >= 0);
+      } else {
+        assert.equal(browser.pathConversionMs, null);
+      }
       for (const value of [server.postgresReadMs, server.graphqlMs, server.responseJsonSerializeMs,
         network.requestStartMs, network.responseStartMs, network.responseEndMs]) {
         assert.ok(Number.isFinite(value) && value >= 0, trial.variant);
@@ -85,6 +100,9 @@ test('benchmark command records every full-hierarchy read and import against an 
       if (trial.variant === 'json/text') {
         assert.equal(server.storageJsonParseMs, null);
         assert.equal(server.protobufEncodeMs, null);
+        assert.ok(Number.isFinite(browser.storedJsonParseMs) && browser.storedJsonParseMs >= 0);
+      } else {
+        assert.equal(browser.storedJsonParseMs, null);
       }
       if (trial.variant === 'json/protobuf') {
         assert.ok(Number.isFinite(server.storageJsonParseMs));
