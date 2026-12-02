@@ -1,6 +1,6 @@
 import { nearestRankP75, rankingPercentile as percentile } from './percentiles.js';
 const primaryMetric = { read: 'firstRowsMs', import: 'totalImportMs' };
-const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a', '#00798a'];
+const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a', '#00798a', '#9c7100'];
 const metricLabels = {
   firstRowsMs: 'Time to first visible rows (ms)',
   lcpMs: 'Largest Contentful Paint (ms)',
@@ -155,7 +155,17 @@ export function analyzeTrials(trials, { minSamples = 5 } = {}) {
   }
   const series = [...seriesByKey.values()];
   for (const entry of series) entry.points.sort((a, b) => a.nodeCount - b.nodeCount);
-  return { series, comparisons, crossovers: findCrossovers(comparisons), failures };
+  const reads = workloads.get('read');
+  const nodeCounts = [...(reads?.sizes ?? [])].sort((a, b) => a - b);
+  const readVariants = [...(reads?.variants ?? [])].sort().map(variant => ({
+    variant,
+    firstRowsMs: nodeCounts.map(nodeCount =>
+      observations.get(JSON.stringify(['read', variant, nodeCount]))?.metrics.firstRowsMs?.p75 ?? null),
+  }));
+  return {
+    series, comparisons, crossovers: findCrossovers(comparisons), failures,
+    firstRowsComparison: { nodeCounts, readVariants },
+  };
 }
 
 export function suggestMeasurements(analysis, { maxSizes = 8, maxTrialsPerSize = 40, minWidth = 1 } = {}) {
@@ -209,6 +219,31 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[character]);
+}
+
+function renderFirstRowsComparison(comparison) {
+  if (!comparison?.readVariants.length) return '';
+  const { nodeCounts, readVariants } = comparison;
+  const ranges = nodeCounts.map((_, index) => {
+    const values = readVariants.map(row => row.firstRowsMs[index]).filter(Number.isFinite);
+    return { min: Math.min(...values), max: Math.max(...values) };
+  });
+  const heading = nodeCounts.map(nodeCount => `<th scope="col">${nodeCount.toLocaleString('en-US')}</th>`).join('');
+  const rows = readVariants.map(({ variant, firstRowsMs }) => {
+    const cells = firstRowsMs.map((value, index) => {
+      if (value === null) return '<td>—</td>';
+      const { min, max } = ranges[index];
+      const color = max > min
+        ? ` style="background-color:hsl(${Math.round(120 * (max - value) / (max - min))} 65% 88%)"`
+        : '';
+      return `<td${color}>${value.toLocaleString('en-US', { maximumFractionDigits: 3 })}</td>`;
+    }).join('');
+    return `<tr><th scope="row">${escapeHtml(variant)}</th>${cells}</tr>`;
+  }).join('');
+  return `<div class="scroll"><table class="first-rows-comparison">
+<caption>Time to first visible rows at p75 (ms)</caption>
+<thead><tr><th scope="col">Variant / node count</th>${heading}</tr></thead><tbody>${rows}</tbody></table></div>
+<p>Within each node count, green indicates faster times and red indicates slower times. — indicates no successful timing.</p>`;
 }
 
 function renderChart(workload, metric, series, ranges, variantColors) {
@@ -292,11 +327,14 @@ section,table{background:white;border:1px solid #dde3ec;border-radius:.5rem} sec
 svg{width:100%;font:12px system-ui,sans-serif;fill:#425069} .crossover-band{fill:#8795ad14;stroke:#8795ad44;stroke-dasharray:3 4} .legend{display:flex;flex-wrap:wrap;gap:.5rem 1rem;padding:0;list-style:none}
 .legend span{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;margin-right:.4rem}
 table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;border-bottom:1px solid #edf0f4} .scroll,pre{overflow:auto}
+.first-rows-comparison caption{text-align:left;font-size:1.5rem;font-weight:700;padding:.75rem 0}
+.first-rows-comparison td,.first-rows-comparison thead th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 </style>
 <body><h1>${name}</h1>
 <p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. The intervals are exploratory and pointwise across repeated comparisons. Shaded bands mark crossover brackets between measured sizes. Overlapping brackets are listed individually below.</p>
 ${settings}
 <p>The Event Timing observer uses the 16 ms minimum threshold for regular events and also observes first input. INP is missing when no value is reported during the trial.</p>
+${renderFirstRowsComparison(analysis.firstRowsComparison)}
 <div class="charts">${sections}</div>
 <h2>Crossover ranges</h2>
 <div class="scroll"><table><thead><tr><th>Workload</th><th>Variants</th><th>Node-count range</th><th>Lower p75 at each end</th><th>Status</th></tr></thead><tbody>${ranges || '<tr><td colspan="5">No observed reversals</td></tr>'}</tbody></table></div>

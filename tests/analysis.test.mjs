@@ -101,3 +101,23 @@ test('measures suggested sizes and narrows a bracket within the request budget',
   assert.equal(initial.length, 80);
   assert.deepEqual(result.analysis.crossovers.map(({ lower, upper }) => [lower, upper]), [[10, 32]]);
 });
+
+test('compares first visible rows across every tested read variant with a color scale per node count', () => {
+  const analysis = analyzeTrials([
+    ...observations(10, 'adjacency/typed', 10, 1),
+    ...observations(10, 'adjacency/typed', 20, 1),
+    ...observations(10, 'protobuf/protobuf', 30, 1),
+    ...observations(1_000, 'adjacency/typed', 200, 1),
+    ...observations(1_000, 'protobuf/protobuf', 200, 1),
+    { workload: 'read', variant: 'ltree/path', nodeCount: 10, status: 'timeout' },
+    { workload: 'read', variant: 'ltree/path', nodeCount: 5_000, status: 'timeout' },
+  ]);
+  const report = renderReport(analysis);
+  const table = report.match(/<table[^>]*class="first-rows-comparison"[^>]*>[\s\S]*?<\/table>/)?.[0];
+  assert.ok(table, 'first visible rows table is present');
+  assert.match(table, /<caption>.*p75.*\(ms\)<\/caption>/);
+  assert.match(table, /<th scope="col">10<\/th>.*<th scope="col">1,000<\/th>.*<th scope="col">5,000<\/th>/);
+  assert.match(table, /scope="row">adjacency\/typed<\/th><td style="background-color:hsl\(120 .*?\)">20<\/td><td>200<\/td>/);
+  assert.match(table, /scope="row">protobuf\/protobuf<\/th><td style="background-color:hsl\(0 .*?\)">30<\/td><td>200<\/td>/);
+  assert.match(table, /scope="row">ltree\/path<\/th>(?:<td>—<\/td>){3}/);
+});
