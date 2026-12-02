@@ -12,6 +12,13 @@ model Hierarchy {
   nodeCount Int
   storage   String
   nodes     AdjacencyNode[]
+  protobuf  ProtobufHierarchy?
+}
+
+model ProtobufHierarchy {
+  hierarchyId String    @id @db.Uuid
+  hierarchy   Hierarchy @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  payload     Bytes
 }
 
 model AdjacencyNode {

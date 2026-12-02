@@ -4,6 +4,7 @@ import { ApolloClient, HttpLink, InMemoryCache, gql } from '@apollo/client';
 import { ApolloProvider, useQuery } from '@apollo/client/react';
 import { flexRender, getCoreRowModel, getExpandedRowModel, useReactTable } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { decodeNodes } from '../protobuf.js';
 import './styles.css';
 
 const client = new ApolloClient({
@@ -12,11 +13,12 @@ const client = new ApolloClient({
 });
 
 const hierarchyQuery = gql`
-  query Hierarchy($id: ID!) {
+  query Hierarchy($id: ID!, $protobuf: Boolean!) {
     hierarchy(id: $id) {
       id
       nodeCount
-      nodes { id parentId label description sortOrder }
+      nodes @skip(if: $protobuf) { id parentId label description sortOrder }
+      protobuf @include(if: $protobuf)
     }
   }
 `;
@@ -109,17 +111,30 @@ function HierarchyTable({ records }) {
   );
 }
 
-function Hierarchy({ id }) {
-  const { data, error, loading } = useQuery(hierarchyQuery, { variables: { id } });
+function Hierarchy({ id, payload }) {
+  const { data, error, loading } = useQuery(hierarchyQuery, {
+    variables: { id, protobuf: payload === 'protobuf' },
+  });
+  const hierarchy = data?.hierarchy;
+  const records = useMemo(() => {
+    if (hierarchy?.protobuf) {
+      const bytes = Uint8Array.fromBase64
+        ? Uint8Array.fromBase64(hierarchy.protobuf)
+        : Uint8Array.from(atob(hierarchy.protobuf), char => char.charCodeAt(0));
+      return decodeNodes(bytes);
+    }
+    return hierarchy?.nodes;
+  }, [hierarchy]);
   if (loading) return <p role="status">Loading hierarchy…</p>;
   if (error) return <p role="alert">{error.message}</p>;
-  if (!data?.hierarchy) return <p role="alert">Hierarchy not found.</p>;
-  return <HierarchyTable records={data.hierarchy.nodes} />;
+  if (!hierarchy) return <p role="alert">Hierarchy not found.</p>;
+  return <HierarchyTable records={records} />;
 }
 
 function App() {
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
+  const payload = params.get('payload') === 'protobuf' ? 'protobuf' : 'typed';
   const [input, setInput] = useState(id ?? '');
   return (
     <main>
@@ -127,9 +142,14 @@ function App() {
       <form method="get">
         <label htmlFor="hierarchy-id">Hierarchy ID</label>
         <input id="hierarchy-id" name="id" required value={input} onChange={event => setInput(event.target.value)} />
+        <label htmlFor="payload">Response format</label>
+        <select id="payload" name="payload" defaultValue={payload}>
+          <option value="typed">Typed GraphQL fields</option>
+          <option value="protobuf">Protobuf</option>
+        </select>
         <button type="submit">Open hierarchy</button>
       </form>
-      {id && <Hierarchy id={id} />}
+      {id && <Hierarchy id={id} payload={payload} />}
     </main>
   );
 }
