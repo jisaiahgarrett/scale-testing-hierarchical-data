@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeTrials, renderReport, suggestMeasurements } from '../src/analysis.mjs';
+import { analyzeTrials, renderReport, runRefinement, suggestMeasurements } from '../src/analysis.mjs';
 
 function observations(size, variant, score, count = 20) {
   return Array.from({ length: count }, () => ({
@@ -75,4 +75,27 @@ test('keeps read and import pairs separate and bounds additional work', () => {
   assert.equal(analysis.crossovers[0].metric, 'totalImportMs');
   assert.deepEqual(suggestMeasurements(analysis, { maxSizes: 1 }), [{ nodeCount: 105, reason: 'refine' }]);
   assert.deepEqual(suggestMeasurements(analysis, { minWidth: 10, maxTrialsPerSize: 1 }), []);
+});
+
+test('measures suggested sizes and narrows a bracket within the request budget', async () => {
+  const initial = [
+    ...observations(10, 'A', 10), ...observations(10, 'B', 20),
+    ...observations(100, 'A', 90), ...observations(100, 'B', 50),
+  ];
+  const requested = [];
+  const result = await runRefinement(initial, async request => {
+    requested.push(request);
+    return [
+      ...observations(request.nodeCount, 'A', 60),
+      ...observations(request.nodeCount, 'B', 40),
+    ];
+  }, { maxSizes: 2 });
+  assert.deepEqual(requested, [
+    { nodeCount: 55, reason: 'refine' },
+    { nodeCount: 32, reason: 'refine' },
+  ]);
+  assert.deepEqual(result.measurements, requested);
+  assert.equal(result.trials.length, 160);
+  assert.equal(initial.length, 80);
+  assert.deepEqual(result.analysis.crossovers.map(({ lower, upper }) => [lower, upper]), [[10, 32]]);
 });

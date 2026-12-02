@@ -166,6 +166,31 @@ export function suggestMeasurements(analysis, { maxSizes = 8, maxTrialsPerSize =
   return [...candidates.values()].slice(0, maxSizes);
 }
 
+export async function runRefinement(initialTrials, measure, {
+  maxSizes = 8,
+  maxTrialsPerSize = 40,
+  minWidth = 1,
+  minSamples = 5,
+} = {}) {
+  const trials = [...initialTrials];
+  const measurements = [];
+  let analysis = analyzeTrials(trials, { minSamples });
+  for (let index = 0; index < maxSizes; index++) {
+    const [request] = suggestMeasurements(analysis, { maxSizes: 1, maxTrialsPerSize, minWidth });
+    if (!request) break;
+
+    const additional = await measure(request);
+    if (!Array.isArray(additional) || !additional.length ||
+      additional.some(trial => trial.nodeCount !== request.nodeCount)) {
+      throw new TypeError('The measurement callback must return trial records for the requested node count');
+    }
+    measurements.push(request);
+    trials.push(...additional);
+    analysis = analyzeTrials(trials, { minSamples });
+  }
+  return { trials, analysis, measurements };
+}
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -207,7 +232,7 @@ function renderChart(workload, metric, series) {
   return `<section><h3>${title}</h3><svg viewBox="0 0 720 260" role="img" aria-label="${title} by node count">${yLabels}${xLabels}${marks}<text x="370" y="254" text-anchor="middle">Distinct nodes (log scale)</text></svg><ul class="legend">${legend}</ul></section>`;
 }
 
-export function renderReport(analysis, { title = 'Hierarchy benchmark results' } = {}) {
+export function renderReport(analysis, { title = 'Hierarchy benchmark results', metadata } = {}) {
   const charts = new Map();
   for (const series of analysis.series) {
     const key = JSON.stringify([series.workload, series.metric]);
@@ -226,6 +251,8 @@ export function renderReport(analysis, { title = 'Hierarchy benchmark results' }
     `<tr><td>${escapeHtml(workload)}</td><td>${escapeHtml(variant)}</td><td>${nodeCount}</td><td>${escapeHtml(status)}</td><td>${escapeHtml(error ?? '')}</td></tr>`,
   ).join('');
   const name = escapeHtml(title);
+  const settings = metadata === undefined ? '' :
+    `<details><summary>Run settings and environment</summary><pre>${escapeHtml(JSON.stringify(metadata, null, 2))}</pre></details>`;
   return `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${name}</title>
@@ -235,10 +262,11 @@ h1,h2,h3{line-height:1.2} .charts{display:grid;grid-template-columns:repeat(auto
 section,table{background:white;border:1px solid #dde3ec;border-radius:.5rem} section{padding:1rem} h3{margin:.25rem 0}
 svg{width:100%;font:12px system-ui,sans-serif;fill:#425069} .legend{display:flex;flex-wrap:wrap;gap:.5rem 1rem;padding:0;list-style:none}
 .legend span{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;margin-right:.4rem}
-table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;border-bottom:1px solid #edf0f4} .scroll{overflow:auto}
+table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;border-bottom:1px solid #edf0f4} .scroll,pre{overflow:auto}
 </style>
 <body><h1>${name}</h1>
 <p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. A reversal brackets observed sizes and does not establish a unique crossing between them.</p>
+${settings}
 <div class="charts">${sections}</div>
 <h2>Crossover ranges</h2>
 <div class="scroll"><table><thead><tr><th>Workload</th><th>Variants</th><th>Node-count range</th><th>Lower p75 at each end</th><th>Status</th></tr></thead><tbody>${ranges || '<tr><td colspan="5">No observed reversals</td></tr>'}</tbody></table></div>
