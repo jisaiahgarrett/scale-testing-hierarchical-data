@@ -2,7 +2,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import express from 'express';
 import compression from 'compression';
 import { buildSchema, graphql } from 'graphql';
-import { prisma, readHierarchy, readNodes, readProtobuf } from './storage.js';
+import { prisma, readHierarchy, readNodes, readPaths, readProtobuf } from './storage.js';
 
 const schema = buildSchema(`
   type Query {
@@ -14,6 +14,13 @@ const schema = buildSchema(`
     storage: String!
     nodes: [Node!]!
     protobuf: String!
+    paths: [PathNode!]!
+  }
+  type PathNode {
+    path: String!
+    label: String!
+    description: String
+    sortOrder: Int!
   }
   type Node {
     id: Int!
@@ -48,6 +55,7 @@ export function createApp(db = prisma) {
           return hierarchy && {
             ...hierarchy,
             nodes: () => readNodes(hierarchy, db),
+            paths: () => readPaths(hierarchy, db),
             async protobuf() {
               const bytes = await readProtobuf(hierarchy, db);
               return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');

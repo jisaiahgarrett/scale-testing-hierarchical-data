@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { seededRandom, writeFixture } from './benchmark-fixture.js';
+import { measureImport as measureWorkbookImport } from './import-benchmark.js';
+import { fromPathRecords } from './paths.js';
 import { decodeNodes } from './protobuf.js';
 import { measureRead, warmRead } from './read-benchmark.js';
 import { prepareHierarchy, prisma, storageFormats, writeHierarchy } from './storage.js';
@@ -56,7 +58,6 @@ async function verifyRead({ baseUrl, hierarchyId, responseFormat, nodeCount, exp
   if (responseFormat === 'protobuf') {
     nodes = decodeNodes(Buffer.from(hierarchy.protobuf, 'base64'));
   } else if (responseFormat === 'path') {
-    const { fromPathRecords } = await import('./paths.js');
     nodes = fromPathRecords(hierarchy.paths);
   } else {
     nodes = hierarchy.nodes;
@@ -81,7 +82,8 @@ function shuffledTrials(cases, repetitions, seed) {
 function failedTrial({ workload, variant, repetition }, nodeCount, error) {
   const message = error?.message ?? String(error);
   let status = 'error';
-  if (error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT') status = 'timeout';
+  if (error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT' ||
+      error?.cause?.code === 'ETIMEDOUT') status = 'timeout';
   if (/out of memory|heap limit|allocation failed|(?:^|\s)ENOMEM(?:\s|$)/i.test(message)) status = 'memory';
   return { workload, variant, nodeCount, repetition, status, error: message };
 }
@@ -244,7 +246,10 @@ export async function withBenchmark(options, run) {
     };
     return await run({
       metadata,
-      measureSize: overrides => measureSize({ browser, baseUrl, fixtureDirectory, repetitions, seed, timeoutMs, ...overrides }),
+      measureSize: overrides => measureSize({
+        browser, baseUrl, fixtureDirectory, repetitions, seed, timeoutMs,
+        measureImport: measureWorkbookImport, ...overrides,
+      }),
     });
   } finally {
     try {
