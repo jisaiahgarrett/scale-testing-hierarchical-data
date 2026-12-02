@@ -25,11 +25,11 @@ Available storage names are `adjacency`, `protobuf`, `json`, and `ltree`. Add `&
 Run a quick benchmark at 10 nodes with one trial per variant, or omit the command override to run the default sweep.
 
 ```sh
-docker compose run --build --rm benchmark npm run benchmark -- --max-nodes 10 --repetitions 1
+docker compose run --build --rm benchmark npm run benchmark -- --max-nodes 10 --repetitions 1 --refinement-sizes 0
 docker compose run --build --rm benchmark
 ```
 
-The benchmark container includes Chromium and writes results to the host's `results/` directory. To compare imports of an existing workbook already copied into the app container, run `docker compose exec app npm run benchmark:import -- /tmp/hierarchy.xlsx`.
+The benchmark container includes Chromium and writes `trials.json`, `analysis.json`, and `report.html` to the host's `results/` directory. Open the HTML report in a browser. Set `--output-dir results/<run-name>` to keep runs side by side. To compare imports of an existing workbook already copied into the app container, run `docker compose exec app npm run benchmark:import -- /tmp/hierarchy.xlsx`.
 
 For host-side development, install the pinned Node version with [mise](https://mise.jdx.dev/) and install the dependencies from the npm lockfile.
 
@@ -63,8 +63,10 @@ Use p75 time to first visible rows as the primary read metric. Also report LCP, 
 
 Import the same `.xlsx` file into a new hierarchy for each of the four storage representations using a benchmark command. Time file opening through database commit. Report p75 total import time, parsing and validation time, representation preparation time, database write time through commit, and committed database footprint.
 
+Database footprint sums PostgreSQL value sizes for the hierarchy's committed rows. It excludes index and page overhead.
+
 ## Scale sweep
 
-Start with 10, 100, 1,000, 10,000, and 100,000 nodes and 20 measured runs per combination and size. Make the ceiling and repetition count configurable and randomize trial order. Chart the results and refine intervals with reliable pairwise ranking reversals through additional measurements. Show crossover ranges, unresolved intervals, timeouts, and memory failures at their measured sizes.
+Start with 10, 100, 1,000, 10,000, and 100,000 nodes and 20 measured runs per combination and size. Make the ceiling and repetition count configurable and randomize trial order. Use up to eight additional measurement batches by default. Chart the results and refine intervals with reliable pairwise ranking reversals through additional measurements. Show crossover ranges, unresolved intervals, timeouts, and memory failures at their measured sizes.
 
 See the [glossary](GLOSSARY.md) for dataset and benchmark terminology.
