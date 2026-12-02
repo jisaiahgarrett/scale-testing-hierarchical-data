@@ -22,6 +22,9 @@ The number of distinct nodes in a hierarchy, including implied ancestors.
 **Full-hierarchy read**:
 A read of every node in one hierarchy for display in the table.
 
+**Read timing breakdown**:
+Measurements of the work performed at different stages of a full-hierarchy read.
+
 **Workbook import**:
 The creation of a new stored hierarchy from a workbook.
 
