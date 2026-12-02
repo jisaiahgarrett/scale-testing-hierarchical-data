@@ -15,7 +15,9 @@ export const readCases = storageFormats.flatMap(storage =>
   })),
 );
 
-export function trialSchedule({ nodeCount, repetitions, seed, batch = 0, compareReadTiming = false }, includeImports) {
+export function trialSchedule({
+  nodeCount, repetitions, seed, batch = 0, readTiming = false, compareReadTiming = false,
+}, includeImports) {
   const cases = [...readCases];
   if (includeImports && !compareReadTiming) {
     for (const storage of storageFormats) cases.push({ workload: 'import', variant: storage, storage });
@@ -28,7 +30,10 @@ export function trialSchedule({ nodeCount, repetitions, seed, batch = 0, compare
     const other = Math.floor(random() * (index + 1));
     [trials[index], trials[other]] = [trials[other], trials[index]];
   }
-  if (!compareReadTiming) return trials;
+  if (!compareReadTiming) {
+    return readTiming ? trials.map(trial =>
+      trial.workload === 'read' ? { ...trial, readTimingRequested: true } : trial) : trials;
+  }
 
   const orderByVariant = new Map(readCases.map(({ variant }) => [variant, random() < 0.5]));
   return trials.flatMap(trial => {
@@ -40,7 +45,7 @@ export function trialSchedule({ nodeCount, repetitions, seed, batch = 0, compare
 
 export const memoryFailure = /out of memory|heap limit|allocation failed|\bENOMEM\b/i;
 
-export function failedTrial({ workload, variant, repetition, readTimingEnabled }, nodeCount, error) {
+export function failedTrial({ workload, variant, repetition, readTimingEnabled, readTimingRequested }, nodeCount, error) {
   const message = error?.message ?? String(error);
   let status = 'error';
   if (error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT' ||
@@ -50,5 +55,6 @@ export function failedTrial({ workload, variant, repetition, readTimingEnabled }
   return {
     workload, variant, nodeCount, repetition, status, error: message,
     ...(readTimingEnabled !== undefined && { readTimingEnabled }),
+    ...(readTimingRequested && { readTimingRequested }),
   };
 }

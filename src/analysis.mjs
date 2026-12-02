@@ -295,10 +295,14 @@ function renderReadTiming(sizes, selectedNodeCount) {
 <thead><tr><th scope="col">Variant</th><th scope="col">Control</th><th scope="col">Timed</th><th scope="col">Timed minus control, paired</th></tr></thead>
 <tbody>${variants.map(({ variant, overhead }) => `<tr><th scope="row">${escapeHtml(variant)}</th>${timingCell(overhead?.control)}${timingCell(overhead?.timed)}${timingCell(overhead?.delta)}</tr>`).join('')}</tbody>
 </table></div>` : '';
+    const missing = variants.flatMap(({ variant, missingStages }) => Object.entries(missingStages ?? {})
+      .map(([stage, count]) => `<li>${escapeHtml(variant)} · ${escapeHtml(stage)} · n=${count}</li>`));
+    const diagnostics = missing.length
+      ? `<h3>Missing expected stage observations</h3><ul>${missing.join('')}</ul>` : '';
     return `<details${nodeCount === selected ? ' open' : ''}><summary>${nodeCount.toLocaleString('en-US')} nodes</summary>
 <div class="scroll"><table><caption>Instrumented reads at p75 (ms)</caption>
 <thead><tr><th scope="col">Stage</th>${columns}</tr></thead><tbody>${rows.join('')}</tbody></table></div>
-${overhead}</details>`;
+${overhead}${diagnostics}</details>`;
   }).join('');
   return `<h2>Read timing breakdown</h2>
 <p>Sample counts appear beside each p75. Stages can overlap and their percentiles may come from different trials. Network milestones are relative to page navigation. Apollo result processing includes cache writes and result delivery. Paired deltas use trials with both a control and a timed result.</p>
@@ -370,8 +374,10 @@ export function renderReport(analysis, { title = 'Hierarchy benchmark results', 
     const sizes = rankings.filter(point => point.winner === null).map(point => point.nodeCount);
     return sizes.length ? [`<tr><td>${escapeHtml(workload)}</td><td>${escapeHtml(variants.join(' / '))}</td><td>${sizes.join(', ')}</td></tr>`] : [];
   }).join('');
-  const failures = analysis.failures.map(({ workload, variant, nodeCount, status, error }) =>
-    `<tr><td>${escapeHtml(workload)}</td><td>${escapeHtml(variant)}</td><td>${nodeCount}</td><td>${escapeHtml(status)}</td><td>${escapeHtml(error ?? '')}</td></tr>`,
+  const failures = analysis.failures.map(({ workload, variant, nodeCount, status, error, readTimingEnabled, readTimingRequested }) =>
+    `<tr><td>${escapeHtml(workload)}</td><td>${escapeHtml(variant)}</td><td>${nodeCount}</td><td>${
+      readTimingEnabled === true || readTimingRequested ? 'Timed' : readTimingEnabled === false ? 'Control' : '—'
+    }</td><td>${escapeHtml(status)}</td><td>${escapeHtml(error ?? '')}</td></tr>`,
   ).join('');
   const name = escapeHtml(title);
   const settings = metadata === undefined ? '' :
@@ -403,6 +409,6 @@ ${renderReadTiming(analysis.readTiming, timingNodeCount)}
 <h2>Uncertain rankings</h2>
 <div class="scroll"><table><thead><tr><th>Workload</th><th>Variants</th><th>Node counts</th></tr></thead><tbody>${uncertain || '<tr><td colspan="3">None recorded</td></tr>'}</tbody></table></div>
 <h2>Failed trials</h2>
-<div class="scroll"><table><thead><tr><th>Workload</th><th>Variant</th><th>Nodes</th><th>Status</th><th>Details</th></tr></thead><tbody>${failures || '<tr><td colspan="5">None recorded</td></tr>'}</tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Workload</th><th>Variant</th><th>Nodes</th><th>Condition</th><th>Status</th><th>Details</th></tr></thead><tbody>${failures || '<tr><td colspan="6">None recorded</td></tr>'}</tbody></table></div>
 </body></html>`;
 }

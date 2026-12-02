@@ -1,10 +1,38 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { readTimingHeader, serverTimingStages } from './read-timing.js';
+import { serverTimingStages } from './read-timing.js';
 
 const firstRowSelector = '[data-hierarchy-row]';
 const vitalsScriptPath = createRequire(import.meta.url).resolve('web-vitals');
+const browserTimingStages = [
+  'responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs',
+  'base64DecodeMs', 'protobufDecodeMs', 'storedJsonParseMs', 'pathConversionMs', 'dataToFirstRowsMs',
+];
+
+function completeTimings(stages, getValue) {
+  return Object.fromEntries(stages.map(stage => {
+    const value = getValue(stage);
+    return [stage, Number.isFinite(value) ? value : null];
+  }));
+}
+
+function missingExpectedStages(timings, responseFormat, storage) {
+  const server = ['postgresReadMs', 'graphqlMs', 'responseJsonSerializeMs'];
+  const browser = ['responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs', 'dataToFirstRowsMs'];
+  if (responseFormat === 'protobuf') {
+    server.push('base64EncodeMs');
+    if (storage && storage !== 'protobuf') server.push('protobufEncodeMs');
+    browser.push('base64DecodeMs', 'protobufDecodeMs');
+  }
+  if (storage === 'json' && responseFormat !== 'text') server.push('storageJsonParseMs');
+  if (storage === 'protobuf' && responseFormat !== 'protobuf') server.push('storageProtobufDecodeMs');
+  if (responseFormat === 'path') browser.push('pathConversionMs');
+  if (responseFormat === 'text') browser.push('storedJsonParseMs');
+  const network = ['requestStartMs', 'responseStartMs', 'responseEndMs'];
+  return Object.entries({ server, network, browser }).flatMap(([group, stages]) =>
+    stages.filter(stage => timings[group][stage] === null).map(stage => `${group}.${stage}`));
+}
 
 function observeRead(firstRowSelector) {
   const metrics = { firstRowsMs: null, lcpMs: null, inpMs: null, cls: null };
@@ -39,7 +67,7 @@ async function installObservers(page) {
 }
 
 async function withReadPage(
-  { browser, baseUrl, hierarchyId, responseFormat = 'typed', timeoutMs = 30_000, readTiming = false },
+  { browser, baseUrl, hierarchyId, responseFormat = 'typed', storage, timeoutMs = 30_000, readTiming = false },
   measure,
 ) {
   const url = new URL('/', baseUrl);
@@ -47,10 +75,7 @@ async function withReadPage(
   if (responseFormat !== 'typed') url.searchParams.set('payload', responseFormat);
   const endpoint = new URL('/graphql', url).href;
   const timedRead = measure && readTiming;
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
-    ...(timedRead && { extraHTTPHeaders: { [readTimingHeader]: '1' } }),
-  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     context.setDefaultTimeout(timeoutMs);
     const page = await context.newPage();
@@ -118,10 +143,10 @@ async function withReadPage(
         const [name, duration] = entry.trim().split(';dur=');
         return [name, Number(duration)];
       }));
-      metrics.timings.server = Object.fromEntries(serverTimingStages.map(name => {
-        const value = values.get(name);
-        return [name, Number.isFinite(value) ? value : null];
-      }));
+      const { timings } = metrics;
+      timings.server = completeTimings(serverTimingStages, stage => values.get(stage));
+      timings.browser = completeTimings(browserTimingStages, stage => timings.browser[stage]);
+      timings.missingStages = missingExpectedStages(timings, responseFormat, storage);
     }
     return metrics;
   } finally {

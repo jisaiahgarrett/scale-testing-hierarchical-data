@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApolloClient, HttpLink, InMemoryCache, gql } from '@apollo/client';
 import { ApolloProvider, useQuery } from '@apollo/client/react';
+import { readTimingHeader } from '../read-timing.js';
 import { flexRender, getCoreRowModel, getExpandedRowModel, useReactTable } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { hierarchyNodes, hierarchyOperation, hierarchyVariables } from '../hierarchy-response.js';
@@ -12,7 +13,10 @@ const readTiming = createBrowserReadTiming();
 const cache = new InMemoryCache({ typePolicies: { Node: { keyFields: false } } });
 readTiming?.instrumentCache(cache);
 const client = new ApolloClient({
-  link: new HttpLink({ uri: '/graphql', fetch: readTiming?.timedFetch }),
+  link: new HttpLink({
+    uri: '/graphql',
+    ...(readTiming && { fetch: readTiming.timedFetch, headers: { [readTimingHeader]: '1' } }),
+  }),
   cache,
 });
 

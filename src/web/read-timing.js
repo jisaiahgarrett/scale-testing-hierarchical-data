@@ -29,7 +29,8 @@ export function createBrowserReadTiming() {
     response.text = () => {
       const body = readText();
       const then = body.then;
-      // HttpLink parses this response in its response.text().then callback.
+      // Apollo Client 4.3.8 HttpLink parses JSON synchronously in response.text().then.
+      // If that contract changes, the benchmark reports the missing parse observation.
       body.then = (consume, reject) => then.call(body, text => {
         if (typeof consume !== 'function') return text;
         const parse = JSON.parse;

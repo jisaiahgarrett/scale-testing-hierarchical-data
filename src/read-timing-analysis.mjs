@@ -8,6 +8,7 @@ function summarize(values) {
 function summarizeVariant(variant, trials) {
   const stages = {};
   const pairs = new Map();
+  const missingStages = new Map();
   const timedRows = [];
   for (const trial of trials) {
     const firstRows = trial.status === 'ok' ? trial.metrics?.firstRowsMs : null;
@@ -17,7 +18,12 @@ function summarizeVariant(variant, trials) {
     }
     if (!trial.timings || trial.status !== 'ok') continue;
     timedRows.push(firstRows);
-    for (const [group, values] of Object.entries(trial.timings)) {
+    for (const stage of trial.timings.missingStages ?? []) {
+      missingStages.set(stage, (missingStages.get(stage) ?? 0) + 1);
+    }
+    for (const group of ['server', 'network', 'browser']) {
+      const values = trial.timings[group];
+      if (!values) continue;
       stages[group] ??= {};
       for (const [stage, value] of Object.entries(values)) {
         (stages[group][stage] ??= []).push(value);
@@ -33,12 +39,16 @@ function summarizeVariant(variant, trials) {
     delta: summarize([...pairs.values()].map(({ control, timed }) =>
       Number.isFinite(control) && Number.isFinite(timed) ? timed - control : null)),
   } : undefined;
-  return { variant, firstRows: summarize(timedRows), stages, ...(overhead && { overhead }) };
+  return {
+    variant, firstRows: summarize(timedRows), stages,
+    ...(overhead && { overhead }),
+    ...(missingStages.size && { missingStages: Object.fromEntries(missingStages) }),
+  };
 }
 
 export function analyzeReadTiming(trials) {
   const sizes = new Set(trials.filter(trial =>
-    trial.workload === 'read' && (trial.timings || trial.readTimingEnabled !== undefined))
+    trial.workload === 'read' && (trial.timings || trial.readTimingRequested || trial.readTimingEnabled !== undefined))
     .map(trial => trial.nodeCount));
   const trialsBySize = new Map();
   for (const trial of trials) {

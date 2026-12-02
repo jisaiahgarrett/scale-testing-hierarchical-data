@@ -41,7 +41,7 @@ export async function measureSize({
   batch = 0, readTiming = false, compareReadTiming = false, measureImport, db = prisma, onTrial, onCommit,
 }) {
   const workbookPath = join(fixtureDirectory, `hierarchy-${nodeCount}.xlsx`);
-  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch, compareReadTiming }, Boolean(measureImport));
+  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch, readTiming, compareReadTiming }, Boolean(measureImport));
   const trials = [];
   async function record(trial) {
     trials.push(trial);
@@ -85,7 +85,7 @@ export async function measureSize({
     }
 
     for (const candidate of schedule) {
-      const { workload, variant, storage, responseFormat, repetition, readTimingEnabled } = candidate;
+      const { workload, variant, storage, responseFormat, repetition, readTimingEnabled, readTimingRequested } = candidate;
       let trialRecord;
       try {
         if (workload === 'import') {
@@ -96,13 +96,14 @@ export async function measureSize({
           const failure = errors.get(variant) ?? errors.get(storage);
           if (failure) throw failure;
           const { timings, ...metrics } = await measureRead({
-            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs,
+            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, storage, timeoutMs,
             readTiming: readTimingEnabled ?? readTiming,
           });
           trialRecord = {
             workload, variant, nodeCount, repetition, status: 'ok', metrics,
             ...(timings && { timings }),
             ...(readTimingEnabled !== undefined && { readTimingEnabled }),
+            ...(readTimingRequested && { readTimingRequested }),
           };
         }
       } catch (error) {

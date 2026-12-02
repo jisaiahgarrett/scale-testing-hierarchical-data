@@ -148,3 +148,18 @@ test('reports independent stage p75 and sample counts and preserves paired overh
   assert.match(report, /Timed minus control/);
   assert.match(report, /Control p75 only/);
 });
+
+test('keeps failed timing sizes, identifies paired failures, and shows missing observations', () => {
+  const base = { workload: 'read', variant: 'protobuf/protobuf', repetition: 1 };
+  const analysis = analyzeTrials([
+    { ...base, nodeCount: 10, status: 'timeout', readTimingRequested: true },
+    { ...base, nodeCount: 100, status: 'error', readTimingEnabled: false },
+    { ...base, nodeCount: 100, status: 'ok', readTimingEnabled: true, metrics: { firstRowsMs: 50 },
+      timings: { browser: { responseJsonParseMs: null }, missingStages: ['browser.responseJsonParseMs'] } },
+  ]);
+  const report = renderReport(analysis);
+  assert.match(report, /<summary>10 nodes<\/summary>/);
+  assert.match(report, /protobuf\/protobuf.*Control.*error/);
+  assert.match(report, /Missing expected stage observations/);
+  assert.match(report, /browser.responseJsonParseMs/);
+});
