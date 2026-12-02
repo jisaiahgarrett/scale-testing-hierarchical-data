@@ -2,6 +2,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import express from 'express';
 import compression from 'compression';
 import { buildSchema, graphql } from 'graphql';
+import { readTimingHeader, timedStage } from './read-timing.js';
 import { prisma, readHierarchy, readNodes, readPaths, readProtobuf } from './storage.js';
 
 const schema = buildSchema(`
@@ -43,7 +44,8 @@ export function createApp(db = prisma) {
       response.status(400).json({ errors: [{ message: 'Expected a GraphQL query' }] });
       return;
     }
-    const result = await graphql({
+    const timing = request.get(readTimingHeader) === '1' ? {} : null;
+    const result = await timedStage(timing, 'graphqlMs', () => graphql({
       schema,
       source: query,
       operationName,
@@ -51,20 +53,27 @@ export function createApp(db = prisma) {
       rootValue: {
         async hierarchy({ id }) {
           if (!uuidPattern.test(id)) return null;
-          const hierarchy = await readHierarchy(id, db);
+          const hierarchy = await readHierarchy(id, db, timing);
           return hierarchy && {
             ...hierarchy,
-            nodes: () => readNodes(hierarchy, db),
-            paths: () => readPaths(hierarchy, db),
+            nodes: () => readNodes(hierarchy, db, timing),
+            paths: () => readPaths(hierarchy, db, timing),
             async protobuf() {
-              const bytes = await readProtobuf(hierarchy, db);
-              return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+              const bytes = await readProtobuf(hierarchy, db, timing);
+              return timedStage(timing, 'base64EncodeMs', () =>
+                Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'));
             },
           };
         },
       },
-    });
-    response.set('Cache-Control', 'no-store').json(result);
+    }));
+    response.set('Cache-Control', 'no-store');
+    if (!timing) return response.json(result);
+
+    const body = timedStage(timing, 'responseJsonSerializeMs', () => JSON.stringify(result));
+    response.set('Server-Timing', Object.entries(timing)
+      .map(([name, duration]) => `${name};dur=${duration.toFixed(3)}`).join(', '));
+    return response.type('application/json').send(body);
   });
   app.use(express.static(fileURLToPath(new URL('../dist/', import.meta.url))));
   return app;

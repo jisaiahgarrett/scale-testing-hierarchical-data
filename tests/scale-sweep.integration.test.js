@@ -53,10 +53,39 @@ test('benchmark command records every full-hierarchy read and import against an 
     for (const trial of reads) {
       assert.ok(Number.isFinite(trial.metrics.firstRowsMs));
       assert.ok(trial.metrics.uncompressedBytes > 0);
+      assert.equal(trial.timings, undefined);
     }
     for (const trial of imports) {
       assert.ok(Number.isFinite(trial.metrics.totalImportMs));
       assert.ok(trial.metrics.databaseFootprintBytes > 0);
+    }
+    await run(process.execPath, [...args, '--read-timing']);
+    const detailed = JSON.parse(await readFile(join(output, 'trials.json'), 'utf8'));
+    assert.equal(detailed.metadata.readTiming, true);
+    for (const trial of detailed.trials) {
+      assert.equal(trial.status, 'ok', trial.error);
+      if (trial.workload === 'import') {
+        assert.equal(trial.timings, undefined);
+        continue;
+      }
+      const baseline = reads.find(read => read.variant === trial.variant);
+      assert.equal(trial.metrics.uncompressedBytes, baseline.metrics.uncompressedBytes);
+      const { server, network } = trial.timings;
+      for (const value of [server.postgresReadMs, server.graphqlMs, server.responseJsonSerializeMs,
+        network.requestStartMs, network.responseStartMs, network.responseEndMs]) {
+        assert.ok(Number.isFinite(value) && value >= 0, trial.variant);
+      }
+      assert.ok(network.requestStartMs <= network.responseStartMs);
+      assert.ok(network.responseStartMs <= network.responseEndMs);
+      if (trial.variant === 'protobuf/protobuf') {
+        assert.equal(server.protobufEncodeMs, null);
+        assert.equal(server.storageProtobufDecodeMs, null);
+        assert.ok(Number.isFinite(server.base64EncodeMs));
+      }
+      if (trial.variant === 'json/protobuf') {
+        assert.ok(Number.isFinite(server.storageJsonParseMs));
+        assert.ok(Number.isFinite(server.protobufEncodeMs));
+      }
     }
   } finally {
     await new Promise(resolve => server.close(resolve));

@@ -29,6 +29,7 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
       'timeout-ms': { type: 'string', default: '30000' },
       'output-dir': { type: 'string', default: 'results' },
       url: { type: 'string', default: env.BENCHMARK_URL ?? 'http://127.0.0.1:3000' },
+      'read-timing': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -51,12 +52,13 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
     seed: number('seed', 0, 0xFFFFFFFF),
     timeoutMs: number('timeout-ms', 1, 2_147_483_647),
     outputDirectory: resolve(values['output-dir']),
+    readTiming: values['read-timing'],
     help: values.help,
   };
 }
 
 export async function withBenchmark(options, run) {
-  const { baseUrl, timeoutMs, seed, maxNodes, repetitions, refinementSizes } = options;
+  const { baseUrl, timeoutMs, seed, maxNodes, repetitions, refinementSizes, readTiming } = options;
   const fixtureDirectory = await mkdtemp(join(tmpdir(), 'hierarchy-fixtures-'));
   try {
     const health = await fetch(new URL('/health', baseUrl), { signal: AbortSignal.timeout(timeoutMs) });
@@ -79,6 +81,7 @@ export async function withBenchmark(options, run) {
       repetitions,
       refinementSizes,
       timeoutMs,
+      ...(readTiming && { readTiming }),
       machine: {
         platform: platform(),
         architecture: arch(),
@@ -99,7 +102,7 @@ export async function withBenchmark(options, run) {
     return await run({
       metadata,
       measureSize: overrides => runSizeWorker({
-        baseUrl, fixtureDirectory, repetitions, seed, timeoutMs, ...overrides,
+        baseUrl, fixtureDirectory, repetitions, seed, timeoutMs, readTiming, ...overrides,
       }, {
         cleanup: ids => prisma.hierarchy.deleteMany({ where: { id: { in: ids } } }),
       }),
@@ -129,7 +132,7 @@ async function saveArtifact(outputDirectory, name, contents) {
 async function main() {
   const options = benchmarkOptions();
   if (options.help) {
-    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--refinement-sizes 8] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL]\n--timeout-ms applies to page, GraphQL, and startup health checks. Imports use their database transaction limits.');
+    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--refinement-sizes 8] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL] [--read-timing]\n--timeout-ms applies to page, GraphQL, and startup health checks. Imports use their database transaction limits.');
     return;
   }
   await withBenchmark(options, async ({ metadata, measureSize }) => {

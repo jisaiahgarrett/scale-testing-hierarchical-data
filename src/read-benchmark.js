@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { readTimingHeader, serverTimingStages } from './read-timing.js';
 
 const firstRowSelector = '[data-hierarchy-row]';
 const vitalsScriptPath = createRequire(import.meta.url).resolve('web-vitals');
@@ -38,18 +39,25 @@ async function installObservers(page) {
 }
 
 async function withReadPage(
-  { browser, baseUrl, hierarchyId, responseFormat = 'typed', timeoutMs = 30_000 },
+  { browser, baseUrl, hierarchyId, responseFormat = 'typed', timeoutMs = 30_000, readTiming = false },
   measure,
 ) {
   const url = new URL('/', baseUrl);
   url.searchParams.set('id', hierarchyId);
   if (responseFormat !== 'typed') url.searchParams.set('payload', responseFormat);
   const endpoint = new URL('/graphql', url).href;
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const timedRead = measure && readTiming;
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    ...(timedRead && { extraHTTPHeaders: { [readTimingHeader]: '1' } }),
+  });
   try {
     context.setDefaultTimeout(timeoutMs);
     const page = await context.newPage();
     if (measure) await installObservers(page);
+    if (timedRead) {
+      await page.addInitScript(() => { globalThis.hierarchyReadTimingEnabled = true; });
+    }
 
     let requests = 0;
     page.on('request', request => {
@@ -78,15 +86,32 @@ async function withReadPage(
     }));
     if (requests !== 1) throw new Error(`Expected one full-hierarchy GraphQL request, received ${requests}`);
 
-    return await page.evaluate(endpoint => {
+    const metrics = await page.evaluate(({ endpoint, timedRead }) => {
       const resource = performance.getEntriesByName(endpoint, 'resource').at(0);
       return {
         ...globalThis.hierarchyReadMetrics,
         transferredBytes: resource?.transferSize ?? null,
         compressedBytes: resource?.encodedBodySize ?? null,
         uncompressedBytes: resource?.decodedBodySize ?? null,
+        ...(timedRead && { timings: { network: {
+          requestStartMs: resource?.requestStart || null,
+          responseStartMs: resource?.responseStart || null,
+          responseEndMs: resource?.responseEnd || null,
+        } } }),
       };
-    }, endpoint);
+    }, { endpoint, timedRead });
+    if (timedRead) {
+      const header = await graphqlResponse.headerValue('server-timing');
+      const values = new Map((header ?? '').split(',').map(entry => {
+        const [name, duration] = entry.trim().split(';dur=');
+        return [name, Number(duration)];
+      }));
+      metrics.timings.server = Object.fromEntries(serverTimingStages.map(name => {
+        const value = values.get(name);
+        return [name, Number.isFinite(value) ? value : null];
+      }));
+    }
+    return metrics;
   } finally {
     await context.close();
   }
