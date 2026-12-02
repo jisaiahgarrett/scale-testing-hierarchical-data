@@ -5,10 +5,12 @@ import { ApolloProvider, useQuery } from '@apollo/client/react';
 import { flexRender, getCoreRowModel, getExpandedRowModel, useReactTable } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { hierarchyNodes, hierarchyOperation, hierarchyVariables } from '../hierarchy-response.js';
+import { createBrowserReadTiming } from './read-timing.js';
 import './styles.css';
 
+const readTiming = createBrowserReadTiming();
 const client = new ApolloClient({
-  link: new HttpLink({ uri: '/graphql' }),
+  link: new HttpLink({ uri: '/graphql', fetch: readTiming?.timedFetch }),
   cache: new InMemoryCache({ typePolicies: { Node: { keyFields: false } } }),
 });
 
@@ -107,7 +109,8 @@ function Hierarchy({ id, payload }) {
     variables: hierarchyVariables(id, payload),
   });
   const hierarchy = data?.hierarchy;
-  const records = useMemo(() => hierarchyNodes(hierarchy), [hierarchy]);
+  if (hierarchy) readTiming?.markDataAvailable();
+  const records = useMemo(() => hierarchyNodes(hierarchy, readTiming?.measure), [hierarchy]);
   if (loading) return <p role="status">Loading hierarchy…</p>;
   if (error) return <p role="alert">{error.message}</p>;
   if (!hierarchy) return <p role="alert">Hierarchy not found.</p>;
