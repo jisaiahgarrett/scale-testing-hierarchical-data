@@ -117,8 +117,8 @@ export async function measureRead(options) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [baseUrl, hierarchyId, responseFormat] = process.argv.slice(2);
-  if (!baseUrl || !hierarchyId || ![undefined, 'typed', 'protobuf'].includes(responseFormat)) {
-    console.error('Usage: node src/read-benchmark.js <app-url> <hierarchy-id> [typed|protobuf]');
+  if (!baseUrl || !hierarchyId || ![undefined, 'typed', 'protobuf', 'path'].includes(responseFormat)) {
+    console.error('Usage: node src/read-benchmark.js <app-url> <hierarchy-id> [typed|protobuf|path]');
     process.exitCode = 1;
   } else {
     const { chromium } = await import('playwright');
