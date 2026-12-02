@@ -3,6 +3,33 @@ Measure how PostgreSQL storage and GraphQL payload encoding affect full-hierarch
 
 See the [benchmark specification](docs/SPEC.md) for the full design and acceptance checks.
 
+## Local setup
+
+Use Docker with Compose v2 to build the application and start PostgreSQL. Compose initializes the schema before the app starts. PostgreSQL data persists in a named volume.
+
+```sh
+docker compose up --build -d app
+```
+
+The app listens at `http://localhost:3000`. Set `APP_PORT` to use another host port.
+
+To open your own workbook, copy it into the running container and import it. The command prints the hierarchy ID. Open `http://localhost:3000/?id=<id>` with that ID.
+
+```sh
+docker compose cp ./hierarchy.xlsx app:/tmp/hierarchy.xlsx
+docker compose exec app npm run import -- /tmp/hierarchy.xlsx adjacency
+```
+
+For host-side development, install the pinned Node version with [mise](https://mise.jdx.dev/) and install the dependencies from the npm lockfile.
+
+```sh
+mise install
+mise exec -- npm ci
+mise exec -- npm test
+```
+
+Use `docker compose down` to stop the services and keep the database volume.
+
 ## Data
 
 Typical workbooks have one to five levels and hundreds to thousands of rows. Each row provides a path in consecutive level columns and a required description for the deepest populated node. The full path identifies a node. Ancestors without their own row have no description. Reject gaps in a populated path and conflicting descriptions for the same path.
