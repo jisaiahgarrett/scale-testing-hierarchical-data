@@ -1,0 +1,134 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const firstRowSelector = '[data-hierarchy-row]';
+const vitalsScriptPath = createRequire(import.meta.url).resolve('web-vitals');
+
+function observeRead(firstRowSelector) {
+  const metrics = { firstRowsMs: null, lcpMs: null, inpMs: null, cls: null };
+  globalThis.hierarchyReadMetrics = metrics;
+  const { onLCP, onINP, onCLS } = globalThis.webVitals;
+  onLCP(({ value }) => { metrics.lcpMs = value; }, { reportAllChanges: true });
+  onINP(({ value }) => { metrics.inpMs = value; }, {
+    reportAllChanges: true,
+    durationThreshold: 16,
+  });
+  onCLS(({ value }) => { metrics.cls = value; }, { reportAllChanges: true });
+
+  const visibility = new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio <= 0) return;
+    metrics.firstRowsMs = entry.time;
+    visibility.disconnect();
+  });
+  const insertions = new MutationObserver(() => {
+    const row = document.querySelector(firstRowSelector);
+    if (!row) return;
+    insertions.disconnect();
+    visibility.observe(row);
+  });
+  insertions.observe(document, { childList: true, subtree: true });
+}
+
+async function installObservers(page) {
+  const script = await readFile(vitalsScriptPath, 'utf8');
+  await page.addInitScript({
+    content: `${script}\n(${observeRead})(${JSON.stringify(firstRowSelector)});`,
+  });
+}
+
+async function withReadPage(
+  { browser, baseUrl, hierarchyId, responseFormat = 'typed', timeoutMs = 30_000 },
+  measure,
+) {
+  const url = new URL('/', baseUrl);
+  url.searchParams.set('id', hierarchyId);
+  if (responseFormat !== 'typed') url.searchParams.set('payload', responseFormat);
+  const endpoint = new URL('/graphql', url).href;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    context.setDefaultTimeout(timeoutMs);
+    const page = await context.newPage();
+    if (measure) await installObservers(page);
+
+    let requests = 0;
+    page.on('request', request => {
+      if (request.url() === endpoint && request.method() === 'POST') requests++;
+    });
+    const response = page.waitForResponse(candidate =>
+      candidate.url() === endpoint && candidate.request().method() === 'POST',
+    );
+    const [navigation, graphqlResponse] = await Promise.all([
+      page.goto(url.href, { waitUntil: 'domcontentloaded' }),
+      response,
+    ]);
+    if (!navigation?.ok()) throw new Error(`Hierarchy page returned HTTP ${navigation?.status()}`);
+    if (!graphqlResponse.ok()) throw new Error(`GraphQL returned HTTP ${graphqlResponse.status()}`);
+
+    const row = page.locator(firstRowSelector).first();
+    const alert = page.getByRole('alert').first();
+    await row.or(alert).waitFor({ state: 'visible' });
+    if (await alert.isVisible()) throw new Error(await alert.innerText());
+    if (!measure) return;
+
+    await page.waitForFunction(() => globalThis.hierarchyReadMetrics.firstRowsMs !== null);
+    await expandFirstBranch(page);
+    await page.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => requestIdleCallback(resolve, { timeout: 100 })));
+    }));
+    if (requests !== 1) throw new Error(`Expected one full-hierarchy GraphQL request, received ${requests}`);
+
+    return await page.evaluate(endpoint => {
+      const resource = performance.getEntriesByName(endpoint, 'resource').at(0);
+      return {
+        ...globalThis.hierarchyReadMetrics,
+        transferredBytes: resource?.transferSize ?? null,
+        compressedBytes: resource?.encodedBodySize ?? null,
+        uncompressedBytes: resource?.decodedBodySize ?? null,
+      };
+    }, endpoint);
+  } finally {
+    await context.close();
+  }
+}
+
+async function expandFirstBranch(page) {
+  const button = page.locator('[data-expand-node]').first();
+  if (!await button.isVisible()) return;
+  const table = page.getByRole('table', { name: 'Hierarchy' });
+  const collapsedRows = Number(await table.getAttribute('aria-rowcount'));
+  await button.click();
+  await page.waitForFunction(({ selector, collapsedRows }) => {
+    const expanded = document.querySelector(selector);
+    const rowCount = Number(expanded?.closest('[role="table"]')?.getAttribute('aria-rowcount'));
+    return expanded?.getAttribute('aria-expanded') === 'true' && rowCount > collapsedRows;
+  }, { selector: '[data-expand-node]', collapsedRows });
+}
+
+/** Warm the same server and database read path without retaining a browser cache. */
+export async function warmRead(options) {
+  await withReadPage(options, false);
+}
+
+/** Measure a full-hierarchy read and its first branch expansion in a fresh context. */
+export async function measureRead(options) {
+  return withReadPage(options, true);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [baseUrl, hierarchyId, responseFormat] = process.argv.slice(2);
+  if (!baseUrl || !hierarchyId || ![undefined, 'typed', 'protobuf'].includes(responseFormat)) {
+    console.error('Usage: node src/read-benchmark.js <app-url> <hierarchy-id> [typed|protobuf]');
+    process.exitCode = 1;
+  } else {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const options = { browser, baseUrl, hierarchyId, responseFormat };
+      await warmRead(options);
+      console.log(JSON.stringify(await measureRead(options)));
+    } finally {
+      await browser.close();
+    }
+  }
+}
