@@ -32,7 +32,7 @@ test('benchmark command records every full-hierarchy read and import against an 
     assert.match(report, /Total workbook import time \(ms\)/);
     const variants = [
       'adjacency/typed', 'adjacency/protobuf', 'protobuf/typed',
-      'protobuf/protobuf', 'json/typed', 'json/protobuf',
+      'protobuf/protobuf', 'json/typed', 'json/protobuf', 'json/text',
     ];
     if (storageFormats.includes('ltree')) variants.push('ltree/path');
     const reads = trials.filter(trial => trial.workload === 'read');
@@ -96,6 +96,13 @@ test('benchmark command records every full-hierarchy read and import against an 
         assert.equal(server.protobufEncodeMs, null);
         assert.equal(server.storageProtobufDecodeMs, null);
         assert.ok(Number.isFinite(server.base64EncodeMs));
+      }
+      if (trial.variant === 'json/text') {
+        assert.equal(server.storageJsonParseMs, null);
+        assert.equal(server.protobufEncodeMs, null);
+        assert.ok(Number.isFinite(browser.storedJsonParseMs) && browser.storedJsonParseMs >= 0);
+      } else {
+        assert.equal(browser.storedJsonParseMs, null);
       }
       if (trial.variant === 'json/protobuf') {
         assert.ok(Number.isFinite(server.storageJsonParseMs));

@@ -121,7 +121,7 @@ function App() {
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
   const requestedPayload = params.get('payload');
-  const payload = ['protobuf', 'path'].includes(requestedPayload) ? requestedPayload : 'typed';
+  const payload = ['protobuf', 'path', 'text'].includes(requestedPayload) ? requestedPayload : 'typed';
   const [input, setInput] = useState(id ?? '');
   return (
     <main>
@@ -134,6 +134,7 @@ function App() {
           <option value="typed">Typed GraphQL fields</option>
           <option value="protobuf">Protobuf</option>
           <option value="path">Materialized paths</option>
+          <option value="text">Stored JSON text (JSON storage)</option>
         </select>
         <button type="submit">Open hierarchy</button>
       </form>

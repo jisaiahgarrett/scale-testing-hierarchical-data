@@ -20,7 +20,7 @@ docker compose cp ./hierarchy.xlsx app:/tmp/hierarchy.xlsx
 docker compose exec app npm run import -- /tmp/hierarchy.xlsx adjacency
 ```
 
-Available storage names are `adjacency`, `protobuf`, `json`, and `ltree`. Add `&payload=protobuf` to the table URL to select the Protobuf payload, or `&payload=path` to read the materialized paths of an `ltree` hierarchy.
+Available storage names are `adjacency`, `protobuf`, `json`, and `ltree`. Add `&payload=protobuf` to select the Protobuf payload, `&payload=path` to read materialized paths, or `&payload=text` to read a JSON hierarchy as stored text.
 
 Run a quick benchmark at 10 nodes with one trial per variant, or omit the command override to run the default sweep.
 
@@ -30,6 +30,16 @@ docker compose run --build --rm benchmark
 ```
 
 The benchmark container includes Chromium and writes `trials.json`, `analysis.json`, and `report.html` to the host's `results/` directory. Open the HTML report in a browser. Set `--output-dir results/<run-name>` to keep runs side by side. To compare imports of an existing workbook already copied into the app container, run `docker compose exec app npm run benchmark:import -- /tmp/hierarchy.xlsx`.
+
+### Read timing breakdown
+
+Use `--read-timing` to add stage measurements to an ordinary sweep. Use `--compare-read-timing` to run adjacent timing-on and timing-off reads at one node count. The paired comparison defaults to 10,000 nodes and can be set with `--timing-node-count`.
+
+```sh
+docker compose run --build --rm benchmark npm run benchmark -- --compare-read-timing --output-dir results/read-timing
+```
+
+The report lists every tested combination with p75 time to first visible rows. The green-to-red scale compares times within the same node count. The detailed timing table shows each stage and its sample count. Some stages overlap, including server stages within GraphQL execution and cache work within Apollo result processing.
 
 For host-side development, install the pinned Node version with [mise](https://mise.jdx.dev/) and install the dependencies from the npm lockfile.
 
