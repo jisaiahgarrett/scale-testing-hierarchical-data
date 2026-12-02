@@ -1,17 +1,21 @@
 import { PrismaClient } from '@prisma/client';
 import { decodeNodes, encodeNodes } from './protobuf.js';
+import { fromPathRecords, toPathRecords } from './paths.js';
+import { readLtreePaths, writeLtreeHierarchy } from './ltree-storage.js';
 
 export const prisma = new PrismaClient();
-export const storageFormats = ['adjacency', 'protobuf'];
+export const storageFormats = ['adjacency', 'protobuf', 'ltree'];
 
 export function prepareHierarchy(nodes, storage = 'adjacency') {
   if (!storageFormats.includes(storage)) throw new Error(`Unsupported storage format: ${storage}`);
   const nodeCount = nodes.length;
+  if (storage === 'ltree') return { paths: toPathRecords(nodes), storage, nodeCount };
   if (storage === 'protobuf') return { payload: encodeNodes(nodes), storage, nodeCount };
   return { nodes, storage, nodeCount };
 }
 
-export function writeHierarchy({ nodes, payload, storage, nodeCount }, db = prisma) {
+export function writeHierarchy({ nodes, paths, payload, storage, nodeCount }, db = prisma) {
+  if (storage === 'ltree') return writeLtreeHierarchy({ paths, storage, nodeCount }, db);
   if (storage === 'protobuf') {
     return db.hierarchy.create({ data: { storage, nodeCount, protobuf: { create: { payload } } } });
   }
@@ -32,12 +36,18 @@ export function readHierarchy(id, db = prisma) {
 }
 
 export async function readNodes(hierarchy, db = prisma) {
+  if (hierarchy.storage === 'ltree') return fromPathRecords(await readLtreePaths(hierarchy.id, db));
   if (hierarchy.storage === 'protobuf') return decodeNodes(await readProtobuf(hierarchy, db));
   return db.adjacencyNode.findMany({
     where: { hierarchyId: hierarchy.id },
     orderBy: { sortOrder: 'asc' },
     select: { id: true, parentId: true, label: true, description: true, sortOrder: true },
   });
+}
+
+export async function readPaths(hierarchy, db = prisma) {
+  if (hierarchy.storage === 'ltree') return readLtreePaths(hierarchy.id, db);
+  return toPathRecords(await readNodes(hierarchy, db));
 }
 
 export async function readProtobuf(hierarchy, db = prisma) {

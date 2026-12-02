@@ -13,6 +13,18 @@ model Hierarchy {
   storage   String
   nodes     AdjacencyNode[]
   protobuf  ProtobufHierarchy?
+  ltree     LtreeNode[]
+}
+
+model LtreeNode {
+  hierarchyId String                      @db.Uuid
+  hierarchy   Hierarchy                   @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  path        Unsupported("public.ltree")
+  label       String
+  description String?
+  sortOrder   Int
+
+  @@id([hierarchyId, sortOrder])
 }
 
 model ProtobufHierarchy {
