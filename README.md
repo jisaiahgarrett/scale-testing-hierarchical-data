@@ -20,6 +20,17 @@ docker compose cp ./hierarchy.xlsx app:/tmp/hierarchy.xlsx
 docker compose exec app npm run import -- /tmp/hierarchy.xlsx adjacency
 ```
 
+Available storage names are `adjacency`, `protobuf`, `json`, and `ltree`. Add `&payload=protobuf` to the table URL to select the Protobuf payload, or `&payload=path` to read the materialized paths of an `ltree` hierarchy.
+
+Run a quick benchmark at 10 nodes with one trial per variant, or omit the command override to run the default sweep.
+
+```sh
+docker compose run --build --rm benchmark npm run benchmark -- --max-nodes 10 --repetitions 1
+docker compose run --build --rm benchmark
+```
+
+The benchmark container includes Chromium and writes results to the host's `results/` directory. To compare imports of an existing workbook already copied into the app container, run `docker compose exec app npm run benchmark:import -- /tmp/hierarchy.xlsx`.
+
 For host-side development, install the pinned Node version with [mise](https://mise.jdx.dev/) and install the dependencies from the npm lockfile.
 
 ```sh
@@ -27,6 +38,8 @@ mise install
 mise exec -- npm ci
 mise exec -- npm test
 ```
+
+Run the full suite against Compose PostgreSQL and Chromium with `docker compose run --build --rm benchmark npm test`.
 
 Use `docker compose down` to stop the services and keep the database volume.
 
@@ -38,7 +51,9 @@ Use seeded fixtures with consistent branching and description-length rules and a
 
 ## Read benchmark
 
-Cross three PostgreSQL storage representations with two GraphQL response formats for six combinations. Use Node and Prisma to read adjacency rows with parent pointers, a typed Protobuf blob, or raw JSON text. The serialized representations each store one hierarchy per dataset. Return either typed GraphQL node fields or a Base64 Protobuf payload through the same GraphQL endpoint. Reuse stored Protobuf bytes for the matching response. See the [GraphQL payload decision](docs/adr/0001-graphql-payload-comparison.md).
+Cross adjacency rows, a typed Protobuf blob, and raw JSON text with two GraphQL response formats for six combinations. The serialized representations each store one hierarchy per dataset. Return either typed GraphQL node fields or a Base64 Protobuf payload through the same GraphQL endpoint. Reuse stored Protobuf bytes for the matching response. See the [GraphQL payload decision](docs/adr/0001-graphql-payload-comparison.md).
+
+The seventh combination stores one PostgreSQL `ltree` path per node and returns the materialized paths as GraphQL strings. Each path uses node IDs as segments. The browser derives parent relationships from the paths and presents the same labels and descriptions in the table.
 
 Fetch the complete hierarchy and render it with the same React and virtualized TanStack table. Use equivalent Apollo cache state across response formats. Start with branches collapsed and expand a fixed branch from the data already in memory. Run automated Chromium locally against PostgreSQL with fresh browser contexts, empty Apollo caches, warmed server and database, and consistent HTTP compression. Record the environment with the results.
 
@@ -46,7 +61,7 @@ Use p75 time to first visible rows as the primary read metric. Also report LCP, 
 
 ## Import benchmark
 
-Import the same `.xlsx` file into a new hierarchy for each storage representation using a benchmark command. Time file opening through database commit. Report p75 total import time, parsing and validation time, representation preparation time, database write time through commit, and committed database footprint.
+Import the same `.xlsx` file into a new hierarchy for each of the four storage representations using a benchmark command. Time file opening through database commit. Report p75 total import time, parsing and validation time, representation preparation time, database write time through commit, and committed database footprint.
 
 ## Scale sweep
 

@@ -6,7 +6,7 @@ We need to know how PostgreSQL storage and GraphQL payload encoding affect the t
 
 ## Solution
 
-Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React table using Apollo and TanStack Table. Measure six full-hierarchy read combinations and three workbook import variants. Plot results by distinct node count and collect additional samples around measured ranking reversals.
+Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React table using Apollo and TanStack Table. Measure the six original full-hierarchy read combinations, a PostgreSQL `ltree` read with GraphQL path strings, and four workbook import variants. Plot results by distinct node count and collect additional samples around measured ranking reversals.
 
 ## User Stories
 
@@ -31,6 +31,7 @@ Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React tab
 19. As a benchmark operator, I want charts and refined crossover ranges, so that I can see where the ranking changes.
 20. As a benchmark operator, I want uncertain rankings and failed trials recorded, so that the report reflects the limits of the measurements.
 21. As a benchmark operator, I want environment and run settings recorded, so that another operator can reproduce or interpret the results.
+22. As a benchmark operator, I want to compare PostgreSQL `ltree` storage with materialized path strings in GraphQL, so that I can see how this read and import path scales alongside the original matrix.
 
 ## Implementation Decisions
 
@@ -38,6 +39,7 @@ Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React tab
 - Use deterministic fixture generation with consistent branching and description-length rules, a depth cap of five, and exact distinct node counts. Use the same workbook for every variant at a given size.
 - Use a common logical node record with an ID, parent ID, label, optional description, and ordering. Store adjacency records as individual rows with parent references. Store one typed Protobuf binary value or one raw JSON text value per hierarchy in the other two representations.
 - Cross all three storage representations with two GraphQL response formats through one endpoint and JSON envelope. Return either typed GraphQL node fields or a Base64 string containing the typed Protobuf hierarchy. When serving Protobuf from Protobuf storage, Base64-encode the stored bytes directly. JSON text is parsed to supply the typed GraphQL fields.
+- Add a seventh read combination that stores one PostgreSQL `ltree` path per node and returns those paths as GraphQL strings with the node display fields. Use stable node IDs as path segments, preserving workbook labels independently. Recover parent relationships from the path in the browser and render the same table. Enable `ltree` during database setup and include it in the import comparison.
 - Fetch the complete hierarchy into the React client with Apollo and render it with the same virtualized TanStack table. Keep Apollo cache conditions equivalent and start each measured trial with an empty cache. Start with branches collapsed and script a fixed branch expansion from the materialized data.
 - Run automated Chromium locally against a warmed Node server and PostgreSQL. Use a fresh browser context for each measured read and identical HTTP compression settings. Report p75 time to first visible rows as the primary read metric, with lab LCP, INP, CLS, transferred bytes, and uncompressed response size.
 - Use a command to import the same workbook as a new hierarchy for each storage representation. Measure p75 total time from opening the workbook through commit. Report workbook parsing and validation, representation preparation, database write through commit, and committed database footprint. Keep footprint collection outside the timed import.
@@ -46,8 +48,8 @@ Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React tab
 
 ## Testing Decisions
 
-- Use the benchmark command as the main end-to-end seam. A small deterministic run should import a fixture through all three write variants, exercise all six reads against PostgreSQL, and generate results with the expected trial records and chart series.
-- Use the workbook import command and public GraphQL endpoint to verify boundary behavior. Check implied ancestors, descriptions, same-label nodes under different parents, stable ordering, rejection of gaps and conflicting descriptions, and equivalence of decoded responses across all six read combinations.
+- Use the benchmark command as the main end-to-end seam. A small deterministic run should import a fixture through all four write variants, exercise all seven reads against PostgreSQL, and generate results with the expected trial records and chart series.
+- Use the workbook import command and public GraphQL endpoint to verify boundary behavior. Check implied ancestors, descriptions, same-label nodes under different parents, stable ordering, rejection of gaps and conflicting descriptions, and equivalence of decoded responses across all seven read combinations.
 - Use automated Chromium to verify that visible rows appear and the scripted expansion shows the expected children using the already fetched hierarchy. Check that browser timings and payload sizes are recorded, and that unavailable metrics retain an explicit missing value.
 - Feed deterministic synthetic observations to the analysis layer to verify crossover reporting without relying on noisy elapsed times in tests. Cover a reliable reversal, multiple observed reversals, an unresolved interval, and a failed trial.
 - Assert output and observable behavior. Keep measured latencies out of pass/fail assertions. The repository has no existing implementation or test suite to reuse.
