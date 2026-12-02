@@ -88,17 +88,29 @@ async function withReadPage(
 
     const metrics = await page.evaluate(({ endpoint, timedRead }) => {
       const resource = performance.getEntriesByName(endpoint, 'resource').at(0);
-      return {
+      const result = {
         ...globalThis.hierarchyReadMetrics,
         transferredBytes: resource?.transferSize ?? null,
         compressedBytes: resource?.encodedBodySize ?? null,
         uncompressedBytes: resource?.decodedBodySize ?? null,
-        ...(timedRead && { timings: { network: {
-          requestStartMs: resource?.requestStart || null,
-          responseStartMs: resource?.responseStart || null,
-          responseEndMs: resource?.responseEnd || null,
-        } } }),
       };
+      if (timedRead) {
+        const { dataAvailableAtMs, ...browserTimings } = globalThis.hierarchyBrowserReadTimings ?? {};
+        result.timings = {
+          network: {
+            requestStartMs: resource?.requestStart || null,
+            responseStartMs: resource?.responseStart || null,
+            responseEndMs: resource?.responseEnd || null,
+          },
+          browser: {
+            ...browserTimings,
+            dataToFirstRowsMs: Number.isFinite(dataAvailableAtMs)
+              ? result.firstRowsMs - dataAvailableAtMs
+              : null,
+          },
+        };
+      }
+      return result;
     }, { endpoint, timedRead });
     if (timedRead) {
       const header = await graphqlResponse.headerValue('server-timing');
