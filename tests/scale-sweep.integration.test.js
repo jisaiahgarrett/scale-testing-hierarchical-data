@@ -20,10 +20,16 @@ test('benchmark command records every full-hierarchy read and import against an 
     await once(server, 'listening');
     const args = [
       'src/benchmark.js', '--max-nodes', '10', '--repetitions', '1', '--seed', '78',
-      '--output-dir', output, '--url', `http://127.0.0.1:${server.address().port}`,
+      '--refinement-sizes', '0', '--output-dir', output, '--url', `http://127.0.0.1:${server.address().port}`,
     ];
     await run(process.execPath, args);
     const { metadata, trials } = JSON.parse(await readFile(join(output, 'trials.json'), 'utf8'));
+    const analysis = JSON.parse(await readFile(join(output, 'analysis.json'), 'utf8'));
+    const report = await readFile(join(output, 'report.html'), 'utf8');
+    assert.equal(metadata.refinementSizes, 0);
+    assert.deepEqual(analysis.measurements, []);
+    assert.match(report, /Time to first visible rows \(ms\)/);
+    assert.match(report, /Total workbook import time \(ms\)/);
     const variants = [
       'adjacency/typed', 'adjacency/protobuf', 'protobuf/typed',
       'protobuf/protobuf', 'json/typed', 'json/protobuf',
@@ -31,6 +37,10 @@ test('benchmark command records every full-hierarchy read and import against an 
     if (storageFormats.includes('ltree')) variants.push('ltree/path');
     const reads = trials.filter(trial => trial.workload === 'read');
     const imports = trials.filter(trial => trial.workload === 'import');
+    assert.deepEqual(analysis.series.filter(series => series.metric === 'firstRowsMs')
+      .map(series => series.variant).sort(), [...variants].sort());
+    assert.deepEqual(analysis.series.filter(series => series.metric === 'totalImportMs')
+      .map(series => series.variant).sort(), [...storageFormats].sort());
     assert.deepEqual(reads.map(trial => trial.variant).sort(), variants.sort());
     assert.deepEqual(imports.map(trial => trial.variant).sort(), [...storageFormats].sort());
     assert.equal(metadata.seed, 78);

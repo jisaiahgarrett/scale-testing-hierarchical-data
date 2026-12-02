@@ -45,6 +45,8 @@ test('preserves unresolved rankings, failures, and supporting chart series', () 
   const report = renderReport(analysis);
   assert.match(report, /firstRowsMs/);
   assert.match(report, /lcpMs/);
+  assert.match(report, /Time to first visible rows \(ms\)/);
+  assert.match(report, /class="crossover-band"/);
   assert.match(report, /unresolved/);
   assert.match(report, /&lt;run expired&gt;/);
   assert.doesNotMatch(report, /<run expired>/);

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
+import { renderReport, runRefinement } from './analysis.mjs';
 import { seededRandom, writeFixture } from './benchmark-fixture.js';
 import { measureImport as measureWorkbookImport } from './import-benchmark.js';
 import { fromPathRecords } from './paths.js';
@@ -176,6 +177,7 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
     options: {
       'max-nodes': { type: 'string', default: '100000' },
       repetitions: { type: 'string', default: '20' },
+      'refinement-sizes': { type: 'string', default: '8' },
       seed: { type: 'string', default: '1' },
       'timeout-ms': { type: 'string', default: '30000' },
       'output-dir': { type: 'string', default: 'results' },
@@ -198,6 +200,7 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
     baseUrl: url.href,
     maxNodes: number('max-nodes', 1),
     repetitions: number('repetitions', 1),
+    refinementSizes: number('refinement-sizes', 0),
     seed: number('seed', 0, 0xFFFFFFFF),
     timeoutMs: number('timeout-ms', 1, 2_147_483_647),
     outputDirectory: resolve(values['output-dir']),
@@ -206,7 +209,7 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
 }
 
 export async function withBenchmark(options, run) {
-  const { baseUrl, timeoutMs, seed, maxNodes, repetitions } = options;
+  const { baseUrl, timeoutMs, seed, maxNodes, repetitions, refinementSizes } = options;
   const fixtureDirectory = await mkdtemp(join(tmpdir(), 'hierarchy-fixtures-'));
   let browser;
   try {
@@ -226,6 +229,7 @@ export async function withBenchmark(options, run) {
       seed,
       maxNodes,
       repetitions,
+      refinementSizes,
       timeoutMs,
       machine: {
         platform: platform(),
@@ -266,9 +270,13 @@ export async function withBenchmark(options, run) {
 
 export async function saveTrials(outputDirectory, metadata, trials) {
   await mkdir(outputDirectory, { recursive: true });
-  const destination = join(outputDirectory, 'trials.json');
+  return saveArtifact(outputDirectory, 'trials.json', JSON.stringify({ metadata, trials }, null, 2));
+}
+
+async function saveArtifact(outputDirectory, name, contents) {
+  const destination = join(outputDirectory, name);
   const temp = `${destination}.${process.pid}.tmp`;
-  await writeFile(temp, JSON.stringify({ metadata, trials }, null, 2));
+  await writeFile(temp, contents);
   await rename(temp, destination);
   return destination;
 }
@@ -276,7 +284,7 @@ export async function saveTrials(outputDirectory, metadata, trials) {
 async function main() {
   const options = benchmarkOptions();
   if (options.help) {
-    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL]');
+    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--refinement-sizes 8] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL]');
     return;
   }
   await withBenchmark(options, async ({ metadata, measureSize }) => {
@@ -285,8 +293,24 @@ async function main() {
       trials.push(...await measureSize({ nodeCount }));
       await saveTrials(options.outputDirectory, metadata, trials);
     }
+    let batch = 0;
+    const { analysis, measurements } = await runRefinement(trials, async ({ nodeCount }) => {
+      const additional = await measureSize({ nodeCount, batch: ++batch });
+      trials.push(...additional);
+      await saveTrials(options.outputDirectory, metadata, trials);
+      return additional;
+    }, {
+      maxSizes: options.refinementSizes,
+      maxTrialsPerSize: options.repetitions * 2,
+    });
+    const analysisPath = await saveArtifact(options.outputDirectory, 'analysis.json',
+      JSON.stringify({ ...analysis, measurements }, null, 2));
+    const reportPath = await saveArtifact(options.outputDirectory, 'report.html',
+      renderReport(analysis, { metadata: { ...metadata, measurements } }));
     console.log(JSON.stringify({
       results: join(options.outputDirectory, 'trials.json'),
+      analysis: analysisPath,
+      report: reportPath,
       trials: trials.length,
       failures: trials.filter(trial => trial.status !== 'ok').length,
     }));

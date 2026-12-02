@@ -1,6 +1,20 @@
 const percentile = 0.75;
 const primaryMetric = { read: 'firstRowsMs', import: 'totalImportMs' };
-const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a'];
+const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a', '#00798a'];
+const metricLabels = {
+  firstRowsMs: 'Time to first visible rows (ms)',
+  lcpMs: 'Largest Contentful Paint (ms)',
+  inpMs: 'Interaction to Next Paint (ms)',
+  cls: 'Cumulative Layout Shift (score)',
+  transferredBytes: 'Transferred response size (bytes)',
+  compressedBytes: 'Encoded response body (bytes)',
+  uncompressedBytes: 'Uncompressed response body (bytes)',
+  totalImportMs: 'Total workbook import time (ms)',
+  parseAndValidateMs: 'Workbook parsing and validation (ms)',
+  prepareMs: 'Representation preparation (ms)',
+  databaseWriteMs: 'Database write through commit (ms)',
+  databaseFootprintBytes: 'Committed database footprint (bytes)',
+};
 
 function quantileIndices(count) {
   // Scale the binomial mass relative to its mode to avoid underflow in the tails.
@@ -197,7 +211,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function renderChart(workload, metric, series) {
+function renderChart(workload, metric, series, ranges, variantColors) {
   const sizes = [...new Set(series.flatMap(entry => entry.points.map(point => point.nodeCount)))].sort((a, b) => a - b);
   const minLog = Math.log10(sizes[0]);
   const maxLog = Math.log10(sizes.at(-1));
@@ -206,12 +220,17 @@ function renderChart(workload, metric, series) {
   const y = value => 210 - value / (maxValue || 1) * 170;
   const ticks = [...new Set([sizes[0], ...sizes.filter(value => Number.isInteger(Math.log10(value))), sizes.at(-1)])];
   const xLabels = ticks.map(size => `<text x="${x(size)}" y="231" text-anchor="middle">${size.toLocaleString('en-US')}</text>`).join('');
-  const yLabels = [0, 0.25, 0.5, 0.75, 1].map(fraction => {
+  const yTicks = maxValue ? [0, 0.25, 0.5, 0.75, 1] : [0];
+  const yLabels = yTicks.map(fraction => {
     const value = fraction * maxValue;
     return `<path d="M70 ${y(value)}H670" stroke="#dde3ec"/><text x="64" y="${y(value) + 4}" text-anchor="end">${Number(value.toPrecision(4))}</text>`;
   }).join('');
-  const marks = series.map(({ variant, points }, index) => {
-    const color = colors[index % colors.length];
+  const bands = ranges.map(({ lower, upper, variants, status }) => {
+    const label = escapeHtml(`${variants.join(' / ')} · ${lower}–${upper} nodes · ${status}`);
+    return `<rect class="crossover-band" x="${x(lower)}" y="40" width="${x(upper) - x(lower)}" height="170"><title>${label}</title></rect>`;
+  }).join('');
+  const marks = series.map(({ variant, points }) => {
+    const color = variantColors.get(variant);
     const pointsBySize = new Map(points.map(point => [point.nodeCount, point]));
     let active = false;
     const path = sizes.map(size => {
@@ -225,21 +244,31 @@ function renderChart(workload, metric, series) {
     ).join('');
     return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"/>${dots}`;
   }).join('');
-  const legend = series.map(({ variant }, index) =>
-    `<li><span style="background:${colors[index % colors.length]}"></span>${escapeHtml(variant)}</li>`,
+  const legend = series.map(({ variant }) =>
+    `<li><span style="background:${variantColors.get(variant)}"></span>${escapeHtml(variant)}</li>`,
   ).join('');
-  const title = escapeHtml(`${workload} · ${metric}`);
-  return `<section><h3>${title}</h3><svg viewBox="0 0 720 260" role="img" aria-label="${title} by node count">${yLabels}${xLabels}${marks}<text x="370" y="254" text-anchor="middle">Distinct nodes (log scale)</text></svg><ul class="legend">${legend}</ul></section>`;
+  const title = escapeHtml(metricLabels[metric] ?? metric);
+  return `<section data-metric="${escapeHtml(metric)}"><h3>${title}</h3><svg viewBox="0 0 720 260" role="img" aria-label="${escapeHtml(workload)} · p75 ${title} by node count">${bands}${yLabels}${xLabels}${marks}<text x="370" y="254" text-anchor="middle">Distinct nodes (log scale)</text></svg><ul class="legend">${legend}</ul></section>`;
 }
 
 export function renderReport(analysis, { title = 'Hierarchy benchmark results', metadata } = {}) {
   const charts = new Map();
+  const variantsByWorkload = new Map();
   for (const series of analysis.series) {
+    if (!variantsByWorkload.has(series.workload)) variantsByWorkload.set(series.workload, new Set());
+    variantsByWorkload.get(series.workload).add(series.variant);
     const key = JSON.stringify([series.workload, series.metric]);
     if (!charts.has(key)) charts.set(key, []);
     charts.get(key).push(series);
   }
-  const sections = [...charts].map(([key, series]) => renderChart(...JSON.parse(key), series)).join('');
+  const sections = [...charts].map(([key, series]) => {
+    const [workload, metric] = JSON.parse(key);
+    const ranges = analysis.crossovers.filter(range => range.workload === workload && range.metric === metric);
+    series.sort((a, b) => a.variant.localeCompare(b.variant));
+    const variants = [...variantsByWorkload.get(workload)].sort();
+    const variantColors = new Map(variants.map((variant, index) => [variant, colors[index % colors.length]]));
+    return renderChart(workload, metric, series, ranges, variantColors);
+  }).join('');
   const ranges = analysis.crossovers.map(range =>
     `<tr><td>${escapeHtml(range.workload)}</td><td>${escapeHtml(range.variants.join(' / '))}</td><td>${range.lower}–${range.upper}</td><td>${escapeHtml(range.lowerWinner)} → ${escapeHtml(range.upperWinner)}</td><td>${range.status}${range.uncertain.length ? ` (${range.uncertain.join(', ')})` : ''}</td></tr>`,
   ).join('');
@@ -260,12 +289,12 @@ export function renderReport(analysis, { title = 'Hierarchy benchmark results', 
 body{font:16px system-ui,sans-serif;color:#1b2940;margin:2rem auto;padding:0 1rem;max-width:76rem;background:#f4f6fa}
 h1,h2,h3{line-height:1.2} .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr));gap:1rem}
 section,table{background:white;border:1px solid #dde3ec;border-radius:.5rem} section{padding:1rem} h3{margin:.25rem 0}
-svg{width:100%;font:12px system-ui,sans-serif;fill:#425069} .legend{display:flex;flex-wrap:wrap;gap:.5rem 1rem;padding:0;list-style:none}
+svg{width:100%;font:12px system-ui,sans-serif;fill:#425069} .crossover-band{fill:#8795ad14;stroke:#8795ad44;stroke-dasharray:3 4} .legend{display:flex;flex-wrap:wrap;gap:.5rem 1rem;padding:0;list-style:none}
 .legend span{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;margin-right:.4rem}
 table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;border-bottom:1px solid #edf0f4} .scroll,pre{overflow:auto}
 </style>
 <body><h1>${name}</h1>
-<p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. A reversal brackets observed sizes and does not establish a unique crossing between them.</p>
+<p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. The intervals are exploratory and pointwise across repeated comparisons. Shaded bands mark crossover brackets between measured sizes. Overlapping brackets are listed individually below.</p>
 ${settings}
 <div class="charts">${sections}</div>
 <h2>Crossover ranges</h2>
