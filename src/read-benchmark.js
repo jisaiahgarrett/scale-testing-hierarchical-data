@@ -1,9 +1,38 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { serverTimingStages } from './read-timing.js';
 
 const firstRowSelector = '[data-hierarchy-row]';
 const vitalsScriptPath = createRequire(import.meta.url).resolve('web-vitals');
+const browserTimingStages = [
+  'responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs',
+  'base64DecodeMs', 'protobufDecodeMs', 'storedJsonParseMs', 'pathConversionMs', 'dataToFirstRowsMs',
+];
+
+function completeTimings(stages, getValue) {
+  return Object.fromEntries(stages.map(stage => {
+    const value = getValue(stage);
+    return [stage, Number.isFinite(value) ? value : null];
+  }));
+}
+
+function missingExpectedStages(timings, responseFormat, storage) {
+  const server = ['postgresReadMs', 'graphqlMs', 'responseJsonSerializeMs'];
+  const browser = ['responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs', 'dataToFirstRowsMs'];
+  if (responseFormat === 'protobuf') {
+    server.push('base64EncodeMs');
+    if (storage && storage !== 'protobuf') server.push('protobufEncodeMs');
+    browser.push('base64DecodeMs', 'protobufDecodeMs');
+  }
+  if (storage === 'json' && responseFormat !== 'text') server.push('storageJsonParseMs');
+  if (storage === 'protobuf' && responseFormat !== 'protobuf') server.push('storageProtobufDecodeMs');
+  if (responseFormat === 'path') browser.push('pathConversionMs');
+  if (responseFormat === 'text') browser.push('storedJsonParseMs');
+  const network = ['requestStartMs', 'responseStartMs', 'responseEndMs'];
+  return Object.entries({ server, network, browser }).flatMap(([group, stages]) =>
+    stages.filter(stage => timings[group][stage] === null).map(stage => `${group}.${stage}`));
+}
 
 function observeRead(firstRowSelector) {
   const metrics = { firstRowsMs: null, lcpMs: null, inpMs: null, cls: null };
@@ -38,18 +67,22 @@ async function installObservers(page) {
 }
 
 async function withReadPage(
-  { browser, baseUrl, hierarchyId, responseFormat = 'typed', timeoutMs = 30_000 },
+  { browser, baseUrl, hierarchyId, responseFormat = 'typed', storage, timeoutMs = 30_000, readTiming = false },
   measure,
 ) {
   const url = new URL('/', baseUrl);
   url.searchParams.set('id', hierarchyId);
   if (responseFormat !== 'typed') url.searchParams.set('payload', responseFormat);
   const endpoint = new URL('/graphql', url).href;
+  const timedRead = measure && readTiming;
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     context.setDefaultTimeout(timeoutMs);
     const page = await context.newPage();
     if (measure) await installObservers(page);
+    if (timedRead) {
+      await page.addInitScript(() => { globalThis.hierarchyReadTimingEnabled = true; });
+    }
 
     let requests = 0;
     page.on('request', request => {
@@ -78,15 +111,44 @@ async function withReadPage(
     }));
     if (requests !== 1) throw new Error(`Expected one full-hierarchy GraphQL request, received ${requests}`);
 
-    return await page.evaluate(endpoint => {
+    const metrics = await page.evaluate(({ endpoint, timedRead }) => {
       const resource = performance.getEntriesByName(endpoint, 'resource').at(0);
-      return {
+      const result = {
         ...globalThis.hierarchyReadMetrics,
         transferredBytes: resource?.transferSize ?? null,
         compressedBytes: resource?.encodedBodySize ?? null,
         uncompressedBytes: resource?.decodedBodySize ?? null,
       };
-    }, endpoint);
+      if (timedRead) {
+        const { dataAvailableAtMs, ...browserTimings } = globalThis.hierarchyBrowserReadTimings ?? {};
+        result.timings = {
+          network: {
+            requestStartMs: resource?.requestStart || null,
+            responseStartMs: resource?.responseStart || null,
+            responseEndMs: resource?.responseEnd || null,
+          },
+          browser: {
+            ...browserTimings,
+            dataToFirstRowsMs: Number.isFinite(dataAvailableAtMs)
+              ? result.firstRowsMs - dataAvailableAtMs
+              : null,
+          },
+        };
+      }
+      return result;
+    }, { endpoint, timedRead });
+    if (timedRead) {
+      const header = await graphqlResponse.headerValue('server-timing');
+      const values = new Map((header ?? '').split(',').map(entry => {
+        const [name, duration] = entry.trim().split(';dur=');
+        return [name, Number(duration)];
+      }));
+      const { timings } = metrics;
+      timings.server = completeTimings(serverTimingStages, stage => values.get(stage));
+      timings.browser = completeTimings(browserTimingStages, stage => timings.browser[stage]);
+      timings.missingStages = missingExpectedStages(timings, responseFormat, storage);
+    }
+    return metrics;
   } finally {
     await context.close();
   }
@@ -117,8 +179,8 @@ export async function measureRead(options) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [baseUrl, hierarchyId, responseFormat] = process.argv.slice(2);
-  if (!baseUrl || !hierarchyId || ![undefined, 'typed', 'protobuf', 'path'].includes(responseFormat)) {
-    console.error('Usage: node src/read-benchmark.js <app-url> <hierarchy-id> [typed|protobuf|path]');
+  if (!baseUrl || !hierarchyId || ![undefined, 'typed', 'protobuf', 'path', 'text'].includes(responseFormat)) {
+    console.error('Usage: node src/read-benchmark.js <app-url> <hierarchy-id> [typed|protobuf|path|text]');
     process.exitCode = 1;
   } else {
     const { chromium } = await import('playwright');

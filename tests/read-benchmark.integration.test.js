@@ -52,6 +52,30 @@ test('a warmed Chromium read reports browser and GraphQL response measurements',
     assert.ok(metrics.transferredBytes > 0);
     assert.ok(metrics.compressedBytes > 0);
     assert.ok(metrics.uncompressedBytes > metrics.compressedBytes);
+
+    const observations = [];
+    for (const readTiming of [false, true]) {
+      const context = await browser.newContext();
+      try {
+        if (readTiming) {
+          await context.addInitScript(() => { globalThis.hierarchyReadTimingEnabled = true; });
+        }
+        const page = await context.newPage();
+        const query = page.waitForResponse(response => response.url() === `${options.baseUrl}/graphql`);
+        await page.goto(`${options.baseUrl}/?id=${hierarchyId}&payload=protobuf`);
+        await page.getByRole('button', { name: 'Expand Root' }).click();
+        const rows = page.locator('[data-hierarchy-row]');
+        await rows.nth(1).waitFor();
+        observations.push({
+          data: await (await query).json(),
+          rows: await rows.allTextContents(),
+        });
+      } finally {
+        await context.close();
+      }
+    }
+    assert.deepEqual(observations[1], observations[0]);
+    assert.equal(graphqlRequests.length, 4);
   } finally {
     await browser?.close();
     if (server) await new Promise(resolve => server.close(resolve));

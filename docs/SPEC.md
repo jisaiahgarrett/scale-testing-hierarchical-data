@@ -64,3 +64,13 @@ Build a local benchmark with a Node backend, Prisma, PostgreSQL, and a React tab
 ## Further Notes
 
 The read crossover applies to a combination of storage and response format under the recorded conditions. The initial sweep can locate reversals within sampled intervals. The search resolves measured ranges, and short-lived reversals between sampled sizes may go undetected.
+
+## Read timing breakdown
+
+Add opt-in stage measurements for all full-hierarchy read cases. Collect timings during the real Chromium read with the same Apollo cache policy, HTTP compression, and table. Run a paired timing-on and timing-off check under the same conditions to estimate measurement overhead. Use 10,000 nodes for the first detailed comparison.
+
+- Measure PostgreSQL read elapsed time, server-side payload encoding and decoding, GraphQL execution, and response JSON serialization. GraphQL execution encloses resolver work, including database reads and payload conversions.
+- Record browser request and response milestones, response JSON parsing, Base64 decoding, and Protobuf decoding. Measure Apollo result processing from parsed response to data available to React. That elapsed interval includes cache work and result delivery. Add a separate cache-write measurement if the interval accounts for a substantial portion of the observed gap.
+- Preserve timings per trial and add a side-by-side report at a selected node count. Show stage p75 beside end-to-end p75. Display overlapping stages independently and omit unavailable values from timing summaries while preserving their missing state in raw trials.
+- Include every tested read combination in a time-to-first-visible-rows table. Show p75 in milliseconds per node count and apply a green-to-red scale within each count. Keep numeric values visible and leave cells with no successful measurements neutral.
+- Add an eighth read case that returns the stored JSON text directly as a GraphQL string, with the normal GraphQL JSON envelope. Parse that inner string in the browser and time it separately from parsing the envelope. Compare it with the existing stored-Protobuf and PostgreSQL `ltree` path responses. Keep the workbook import benchmark unchanged.

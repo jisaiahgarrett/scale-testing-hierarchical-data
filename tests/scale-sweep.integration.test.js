@@ -32,7 +32,7 @@ test('benchmark command records every full-hierarchy read and import against an 
     assert.match(report, /Total workbook import time \(ms\)/);
     const variants = [
       'adjacency/typed', 'adjacency/protobuf', 'protobuf/typed',
-      'protobuf/protobuf', 'json/typed', 'json/protobuf',
+      'protobuf/protobuf', 'json/typed', 'json/protobuf', 'json/text',
     ];
     if (storageFormats.includes('ltree')) variants.push('ltree/path');
     const reads = trials.filter(trial => trial.workload === 'read');
@@ -53,10 +53,61 @@ test('benchmark command records every full-hierarchy read and import against an 
     for (const trial of reads) {
       assert.ok(Number.isFinite(trial.metrics.firstRowsMs));
       assert.ok(trial.metrics.uncompressedBytes > 0);
+      assert.equal(trial.timings, undefined);
     }
     for (const trial of imports) {
       assert.ok(Number.isFinite(trial.metrics.totalImportMs));
       assert.ok(trial.metrics.databaseFootprintBytes > 0);
+    }
+    await run(process.execPath, [...args, '--read-timing']);
+    const detailed = JSON.parse(await readFile(join(output, 'trials.json'), 'utf8'));
+    assert.equal(detailed.metadata.readTiming, true);
+    for (const trial of detailed.trials) {
+      assert.equal(trial.status, 'ok', trial.error);
+      if (trial.workload === 'import') {
+        assert.equal(trial.timings, undefined);
+        continue;
+      }
+      const baseline = reads.find(read => read.variant === trial.variant);
+      assert.equal(trial.metrics.uncompressedBytes, baseline.metrics.uncompressedBytes);
+      const { server, network, browser } = trial.timings;
+      for (const stage of ['responseJsonParseMs', 'apolloResultProcessingMs', 'apolloCacheWriteMs', 'dataToFirstRowsMs']) {
+        assert.ok(Number.isFinite(browser?.[stage]) && browser[stage] >= 0, `${trial.variant}: ${stage}`);
+      }
+      for (const stage of ['base64DecodeMs', 'protobufDecodeMs']) {
+        if (trial.variant.endsWith('/protobuf')) {
+          assert.ok(Number.isFinite(browser[stage]) && browser[stage] >= 0, `${trial.variant}: ${stage}`);
+        } else {
+          assert.equal(browser[stage], null);
+        }
+      }
+      if (trial.variant === 'ltree/path') {
+        assert.ok(Number.isFinite(browser.pathConversionMs) && browser.pathConversionMs >= 0);
+      } else {
+        assert.equal(browser.pathConversionMs, null);
+      }
+      for (const value of [server.postgresReadMs, server.graphqlMs, server.responseJsonSerializeMs,
+        network.requestStartMs, network.responseStartMs, network.responseEndMs]) {
+        assert.ok(Number.isFinite(value) && value >= 0, trial.variant);
+      }
+      assert.ok(network.requestStartMs <= network.responseStartMs);
+      assert.ok(network.responseStartMs <= network.responseEndMs);
+      if (trial.variant === 'protobuf/protobuf') {
+        assert.equal(server.protobufEncodeMs, null);
+        assert.equal(server.storageProtobufDecodeMs, null);
+        assert.ok(Number.isFinite(server.base64EncodeMs));
+      }
+      if (trial.variant === 'json/text') {
+        assert.equal(server.storageJsonParseMs, null);
+        assert.equal(server.protobufEncodeMs, null);
+        assert.ok(Number.isFinite(browser.storedJsonParseMs) && browser.storedJsonParseMs >= 0);
+      } else {
+        assert.equal(browser.storedJsonParseMs, null);
+      }
+      if (trial.variant === 'json/protobuf') {
+        assert.ok(Number.isFinite(server.storageJsonParseMs));
+        assert.ok(Number.isFinite(server.protobufEncodeMs));
+      }
     }
   } finally {
     await new Promise(resolve => server.close(resolve));

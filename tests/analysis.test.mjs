@@ -101,3 +101,65 @@ test('measures suggested sizes and narrows a bracket within the request budget',
   assert.equal(initial.length, 80);
   assert.deepEqual(result.analysis.crossovers.map(({ lower, upper }) => [lower, upper]), [[10, 32]]);
 });
+
+test('compares first visible rows across every tested read variant with a color scale per node count', () => {
+  const analysis = analyzeTrials([
+    ...observations(10, 'adjacency/typed', 10, 1),
+    ...observations(10, 'adjacency/typed', 20, 1),
+    ...observations(10, 'protobuf/protobuf', 30, 1),
+    ...observations(1_000, 'adjacency/typed', 200, 1),
+    ...observations(1_000, 'protobuf/protobuf', 200, 1),
+    { workload: 'read', variant: 'ltree/path', nodeCount: 10, status: 'timeout' },
+    { workload: 'read', variant: 'ltree/path', nodeCount: 5_000, status: 'timeout' },
+  ]);
+  const report = renderReport(analysis);
+  const table = report.match(/<table[^>]*class="first-rows-comparison"[^>]*>[\s\S]*?<\/table>/)?.[0];
+  assert.ok(table, 'first visible rows table is present');
+  assert.match(table, /<caption>.*p75.*\(ms\)<\/caption>/);
+  assert.match(table, /<th scope="col">10<\/th>.*<th scope="col">1,000<\/th>.*<th scope="col">5,000<\/th>/);
+  assert.match(table, /scope="row">adjacency\/typed<\/th><td style="background-color:hsl\(120 .*?\)">20<\/td><td>200<\/td>/);
+  assert.match(table, /scope="row">protobuf\/protobuf<\/th><td style="background-color:hsl\(0 .*?\)">30<\/td><td>200<\/td>/);
+  assert.match(table, /scope="row">ltree\/path<\/th>(?:<td>—<\/td>){3}/);
+});
+
+test('reports independent stage p75 and sample counts and preserves paired overhead', () => {
+  const trial = (repetition, readTimingEnabled, firstRowsMs, postgresReadMs) => ({
+    workload: 'read', variant: 'protobuf/protobuf', nodeCount: 10_000, repetition, readTimingEnabled,
+    metrics: { firstRowsMs }, status: 'ok',
+    ...(readTimingEnabled && { timings: { server: { postgresReadMs, graphqlMs: 30, protobufEncodeMs: null } } }),
+  });
+  const analysis = analyzeTrials([
+    trial(1, true, 90, 1), trial(1, false, 100),
+    trial(2, false, 200), trial(2, true, 220, 4),
+    trial(3, true, 175, null),
+  ]);
+  assert.deepEqual(analysis.firstRowsComparison.readVariants, [
+    { variant: 'protobuf/protobuf', firstRowsMs: [200] },
+  ]);
+  assert.deepEqual(analysis.readTiming[0].variants[0].stages.server.postgresReadMs, { p75: 4, count: 2 });
+  assert.deepEqual(analysis.readTiming[0].variants[0].stages.server.protobufEncodeMs, { p75: null, count: 0 });
+  assert.deepEqual(analysis.readTiming[0].variants[0].overhead, {
+    control: { p75: 200, count: 2 }, timed: { p75: 220, count: 3 }, delta: { p75: 20, count: 2 },
+  });
+  const report = renderReport(analysis, { timingNodeCount: 10_000 });
+  assert.match(report, /Read timing breakdown/);
+  assert.match(report, /<details open><summary>10,000 nodes<\/summary>/);
+  assert.match(report, /PostgreSQL reads.*4.*n=2/);
+  assert.match(report, /Timed minus control/);
+  assert.match(report, /Control p75 only/);
+});
+
+test('keeps failed timing sizes, identifies paired failures, and shows missing observations', () => {
+  const base = { workload: 'read', variant: 'protobuf/protobuf', repetition: 1 };
+  const analysis = analyzeTrials([
+    { ...base, nodeCount: 10, status: 'timeout', readTimingRequested: true },
+    { ...base, nodeCount: 100, status: 'error', readTimingEnabled: false },
+    { ...base, nodeCount: 100, status: 'ok', readTimingEnabled: true, metrics: { firstRowsMs: 50 },
+      timings: { browser: { responseJsonParseMs: null }, missingStages: ['browser.responseJsonParseMs'] } },
+  ]);
+  const report = renderReport(analysis);
+  assert.match(report, /<summary>10 nodes<\/summary>/);
+  assert.match(report, /protobuf\/protobuf.*Control.*error/);
+  assert.match(report, /Missing expected stage observations/);
+  assert.match(report, /browser.responseJsonParseMs/);
+});

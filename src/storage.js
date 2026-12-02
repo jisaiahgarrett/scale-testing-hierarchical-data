@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { timedStage } from './read-timing.js';
 import { decodeNodes, encodeNodes } from './protobuf.js';
 import { fromPathRecords, toPathRecords } from './paths.js';
 import { readLtreePaths, writeLtreeHierarchy } from './ltree-storage.js';
@@ -34,39 +35,55 @@ export function writeHierarchy({ nodes, paths, payload, storage, nodeCount }, db
   }, { timeout: 120_000 });
 }
 
-export function readHierarchy(id, db = prisma) {
-  return db.hierarchy.findUnique({ where: { id } });
+export function readHierarchy(id, db = prisma, timing) {
+  return timedStage(timing, 'postgresReadMs', () => db.hierarchy.findUnique({ where: { id } }));
 }
 
-export async function readNodes(hierarchy, db = prisma) {
-  if (hierarchy.storage === 'ltree') return fromPathRecords(await readLtreePaths(hierarchy.id, db));
-  if (hierarchy.storage === 'json') {
-    const { payload } = await db.jsonHierarchy.findUniqueOrThrow({
-      where: { hierarchyId: hierarchy.id },
-      select: { payload: true },
-    });
-    return JSON.parse(payload);
+export async function readNodes(hierarchy, db = prisma, timing) {
+  if (hierarchy.storage === 'ltree') {
+    const paths = await readPaths(hierarchy, db, timing);
+    return timedStage(timing, 'pathConversionMs', () => fromPathRecords(paths));
   }
-  if (hierarchy.storage === 'protobuf') return decodeNodes(await readProtobuf(hierarchy, db));
-  return db.adjacencyNode.findMany({
+  if (hierarchy.storage === 'json') {
+    const payload = await readJsonText(hierarchy, db, timing);
+    return timedStage(timing, 'storageJsonParseMs', () => JSON.parse(payload));
+  }
+  if (hierarchy.storage === 'protobuf') {
+    const bytes = await readProtobuf(hierarchy, db, timing);
+    return timedStage(timing, 'storageProtobufDecodeMs', () => decodeNodes(bytes));
+  }
+  return timedStage(timing, 'postgresReadMs', () => db.adjacencyNode.findMany({
     where: { hierarchyId: hierarchy.id },
     orderBy: { sortOrder: 'asc' },
     select: { id: true, parentId: true, label: true, description: true, sortOrder: true },
-  });
+  }));
 }
 
-export async function readPaths(hierarchy, db = prisma) {
-  if (hierarchy.storage === 'ltree') return readLtreePaths(hierarchy.id, db);
-  return toPathRecords(await readNodes(hierarchy, db));
+export async function readPaths(hierarchy, db = prisma, timing) {
+  if (hierarchy.storage === 'ltree') {
+    return timedStage(timing, 'postgresReadMs', () => readLtreePaths(hierarchy.id, db));
+  }
+  const nodes = await readNodes(hierarchy, db, timing);
+  return timedStage(timing, 'pathConversionMs', () => toPathRecords(nodes));
 }
 
-export async function readProtobuf(hierarchy, db = prisma) {
+export async function readProtobuf(hierarchy, db = prisma, timing) {
   if (hierarchy.storage === 'protobuf') {
-    const { payload } = await db.protobufHierarchy.findUniqueOrThrow({
+    const { payload } = await timedStage(timing, 'postgresReadMs', () => db.protobufHierarchy.findUniqueOrThrow({
       where: { hierarchyId: hierarchy.id },
       select: { payload: true },
-    });
+    }));
     return payload;
   }
-  return encodeNodes(await readNodes(hierarchy, db));
+  const nodes = await readNodes(hierarchy, db, timing);
+  return timedStage(timing, 'protobufEncodeMs', () => encodeNodes(nodes));
+}
+
+export async function readJsonText(hierarchy, db = prisma, timing) {
+  if (hierarchy.storage !== 'json') throw new Error('Stored JSON text is available only for JSON storage');
+  const { payload } = await timedStage(timing, 'postgresReadMs', () => db.jsonHierarchy.findUniqueOrThrow({
+    where: { hierarchyId: hierarchy.id },
+    select: { payload: true },
+  }));
+  return payload;
 }

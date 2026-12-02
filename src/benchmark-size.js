@@ -38,10 +38,10 @@ async function verifyRead({ baseUrl, hierarchyId, responseFormat, nodeCount, exp
 
 export async function measureSize({
   browser, baseUrl, fixtureDirectory, nodeCount, repetitions, seed, timeoutMs,
-  batch = 0, measureImport, db = prisma, onTrial, onCommit,
+  batch = 0, readTiming = false, compareReadTiming = false, measureImport, db = prisma, onTrial, onCommit,
 }) {
   const workbookPath = join(fixtureDirectory, `hierarchy-${nodeCount}.xlsx`);
-  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch }, Boolean(measureImport));
+  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch, readTiming, compareReadTiming }, Boolean(measureImport));
   const trials = [];
   async function record(trial) {
     trials.push(trial);
@@ -85,7 +85,7 @@ export async function measureSize({
     }
 
     for (const candidate of schedule) {
-      const { workload, variant, storage, responseFormat, repetition } = candidate;
+      const { workload, variant, storage, responseFormat, repetition, readTimingEnabled, readTimingRequested } = candidate;
       let trialRecord;
       try {
         if (workload === 'import') {
@@ -95,10 +95,16 @@ export async function measureSize({
         } else {
           const failure = errors.get(variant) ?? errors.get(storage);
           if (failure) throw failure;
-          const metrics = await measureRead({
-            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs,
+          const { timings, ...metrics } = await measureRead({
+            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, storage, timeoutMs,
+            readTiming: readTimingEnabled ?? readTiming,
           });
-          trialRecord = { workload, variant, nodeCount, repetition, status: 'ok', metrics };
+          trialRecord = {
+            workload, variant, nodeCount, repetition, status: 'ok', metrics,
+            ...(timings && { timings }),
+            ...(readTimingEnabled !== undefined && { readTimingEnabled }),
+            ...(readTimingRequested && { readTimingRequested }),
+          };
         }
       } catch (error) {
         trialRecord = failedTrial(candidate, nodeCount, error);

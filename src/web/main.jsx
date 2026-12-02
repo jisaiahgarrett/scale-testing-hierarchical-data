@@ -2,14 +2,22 @@ import React, { useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApolloClient, HttpLink, InMemoryCache, gql } from '@apollo/client';
 import { ApolloProvider, useQuery } from '@apollo/client/react';
+import { readTimingHeader } from '../read-timing.js';
 import { flexRender, getCoreRowModel, getExpandedRowModel, useReactTable } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { hierarchyNodes, hierarchyOperation, hierarchyVariables } from '../hierarchy-response.js';
+import { createBrowserReadTiming } from './read-timing.js';
 import './styles.css';
 
+const readTiming = createBrowserReadTiming();
+const cache = new InMemoryCache({ typePolicies: { Node: { keyFields: false } } });
+readTiming?.instrumentCache(cache);
 const client = new ApolloClient({
-  link: new HttpLink({ uri: '/graphql' }),
-  cache: new InMemoryCache({ typePolicies: { Node: { keyFields: false } } }),
+  link: new HttpLink({
+    uri: '/graphql',
+    ...(readTiming && { fetch: readTiming.timedFetch, headers: { [readTimingHeader]: '1' } }),
+  }),
+  cache,
 });
 
 const hierarchyQuery = gql(hierarchyOperation);
@@ -107,7 +115,8 @@ function Hierarchy({ id, payload }) {
     variables: hierarchyVariables(id, payload),
   });
   const hierarchy = data?.hierarchy;
-  const records = useMemo(() => hierarchyNodes(hierarchy), [hierarchy]);
+  if (hierarchy) readTiming?.markDataAvailable();
+  const records = useMemo(() => hierarchyNodes(hierarchy, readTiming?.measure), [hierarchy]);
   if (loading) return <p role="status">Loading hierarchy…</p>;
   if (error) return <p role="alert">{error.message}</p>;
   if (!hierarchy) return <p role="alert">Hierarchy not found.</p>;
@@ -118,7 +127,7 @@ function App() {
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
   const requestedPayload = params.get('payload');
-  const payload = ['protobuf', 'path'].includes(requestedPayload) ? requestedPayload : 'typed';
+  const payload = ['protobuf', 'path', 'text'].includes(requestedPayload) ? requestedPayload : 'typed';
   const [input, setInput] = useState(id ?? '');
   return (
     <main>
@@ -131,6 +140,7 @@ function App() {
           <option value="typed">Typed GraphQL fields</option>
           <option value="protobuf">Protobuf</option>
           <option value="path">Materialized paths</option>
+          <option value="text">Stored JSON text (JSON storage)</option>
         </select>
         <button type="submit">Open hierarchy</button>
       </form>
