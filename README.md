@@ -55,6 +55,8 @@ Cross adjacency rows, a typed Protobuf blob, and raw JSON text with two GraphQL 
 
 The seventh combination stores one PostgreSQL `ltree` path per node and returns the materialized paths as GraphQL strings. Each path uses node IDs as segments. The browser derives parent relationships from the paths and presents the same labels and descriptions in the table.
 
+The eighth combination returns stored JSON text as a GraphQL string. The browser parses the GraphQL envelope and the stored JSON separately, then passes the same node records to the table.
+
 Fetch the complete hierarchy and render it with the same React and virtualized TanStack table. Use equivalent Apollo cache state across response formats. Start with branches collapsed and expand a fixed branch from the data already in memory. Run automated Chromium locally against PostgreSQL with fresh browser contexts, empty Apollo caches, warmed server and database, and consistent HTTP compression. Record the environment with the results.
 
 Use p75 time to first visible rows as the primary read metric. Also report LCP, INP, CLS, transferred bytes, and uncompressed response size. The Event Timing observer uses the 16 ms minimum threshold for regular events and also observes first input. Lab INP is null when no value is reported during the trial. [INP measurement details](https://web.dev/articles/inp)
