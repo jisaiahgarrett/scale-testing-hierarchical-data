@@ -1,0 +1,33 @@
+{
+  "name": "hierarchy-benchmark",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "vite build",
+    "db:push": "prisma db push",
+    "start": "node src/server.js",
+    "import": "node src/import.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@apollo/client": "^4.3.8",
+    "@prisma/client": "^6.19.3",
+    "@tanstack/react-table": "^8.21.3",
+    "@tanstack/react-virtual": "^3.14.31",
+    "compression": "^1.8.2",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "graphql": "^16.15.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "playwright": "^1.58.2",
+    "prisma": "^6.19.3",
+    "vite": "^7.3.8"
+  }
+}
