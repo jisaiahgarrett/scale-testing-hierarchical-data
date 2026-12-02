@@ -3,7 +3,7 @@ import express from 'express';
 import compression from 'compression';
 import { buildSchema, graphql } from 'graphql';
 import { readTimingHeader, timedStage } from './read-timing.js';
-import { prisma, readHierarchy, readNodes, readPaths, readProtobuf } from './storage.js';
+import { prisma, readHierarchy, readJsonText, readNodes, readPaths, readProtobuf } from './storage.js';
 
 const schema = buildSchema(`
   type Query {
@@ -15,6 +15,7 @@ const schema = buildSchema(`
     storage: String!
     nodes: [Node!]!
     protobuf: String!
+    jsonText: String!
     paths: [PathNode!]!
   }
   type PathNode {
@@ -57,6 +58,7 @@ export function createApp(db = prisma) {
           return hierarchy && {
             ...hierarchy,
             nodes: () => readNodes(hierarchy, db, timing),
+            jsonText: () => readJsonText(hierarchy, db, timing),
             paths: () => readPaths(hierarchy, db, timing),
             async protobuf() {
               const bytes = await readProtobuf(hierarchy, db, timing);

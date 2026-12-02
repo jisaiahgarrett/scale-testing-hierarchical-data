@@ -1,8 +1,13 @@
 import { seededRandom } from './benchmark-fixture.js';
 import { storageFormats } from './storage.js';
 
+const responseFormats = {
+  json: ['typed', 'protobuf', 'text'],
+  ltree: ['path'],
+};
+
 export const readCases = storageFormats.flatMap(storage =>
-  (storage === 'ltree' ? ['path'] : ['typed', 'protobuf']).map(responseFormat => ({
+  (responseFormats[storage] ?? ['typed', 'protobuf']).map(responseFormat => ({
     workload: 'read',
     variant: `${storage}/${responseFormat}`,
     storage,

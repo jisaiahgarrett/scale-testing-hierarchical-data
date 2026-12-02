@@ -13,9 +13,9 @@ for (const mode of ['memory', 'signal']) {
       cleanup: async ids => removed.push(...ids),
     });
     assert.deepEqual(removed, ['d081a599-e131-49fd-918c-dc8577d01919']);
-    assert.equal(trials.length, 11);
+    assert.equal(trials.length, 12);
     assert.equal(trials.filter(trial => trial.status === 'ok').length, 1);
-    assert.equal(new Set(trials.map(trial => trial.variant)).size, 11);
+    assert.equal(new Set(trials.map(trial => trial.variant)).size, 12);
     for (const trial of trials.filter(trial => trial.status !== 'ok')) {
       assert.equal(trial.nodeCount, 10);
       assert.equal(trial.status, mode === 'memory' ? 'memory' : 'error');

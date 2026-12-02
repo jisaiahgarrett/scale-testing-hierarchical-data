@@ -45,10 +45,7 @@ export async function readNodes(hierarchy, db = prisma, timing) {
     return timedStage(timing, 'pathConversionMs', () => fromPathRecords(paths));
   }
   if (hierarchy.storage === 'json') {
-    const { payload } = await timedStage(timing, 'postgresReadMs', () => db.jsonHierarchy.findUniqueOrThrow({
-      where: { hierarchyId: hierarchy.id },
-      select: { payload: true },
-    }));
+    const payload = await readJsonText(hierarchy, db, timing);
     return timedStage(timing, 'storageJsonParseMs', () => JSON.parse(payload));
   }
   if (hierarchy.storage === 'protobuf') {
@@ -80,4 +77,13 @@ export async function readProtobuf(hierarchy, db = prisma, timing) {
   }
   const nodes = await readNodes(hierarchy, db, timing);
   return timedStage(timing, 'protobufEncodeMs', () => encodeNodes(nodes));
+}
+
+export async function readJsonText(hierarchy, db = prisma, timing) {
+  if (hierarchy.storage !== 'json') throw new Error('Stored JSON text is available only for JSON storage');
+  const { payload } = await timedStage(timing, 'postgresReadMs', () => db.jsonHierarchy.findUniqueOrThrow({
+    where: { hierarchyId: hierarchy.id },
+    select: { payload: true },
+  }));
+  return payload;
 }
