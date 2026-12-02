@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { analyzeTrials, renderReport, suggestMeasurements } from '../src/analysis.mjs';
+
+function observations(size, variant, score, count = 20) {
+  return Array.from({ length: count }, () => ({
+    workload: 'read',
+    variant,
+    nodeCount: size,
+    status: 'ok',
+    metrics: { firstRowsMs: score, lcpMs: score + 5 },
+  }));
+}
+
+test('resolves multiple ranking reversals and suggests their midpoint sizes', () => {
+  const analysis = analyzeTrials([
+    ...observations(10, 'A', 10), ...observations(10, 'B', 20),
+    ...observations(100, 'A', 90), ...observations(100, 'B', 50),
+    ...observations(1000, 'A', 500), ...observations(1000, 'B', 900),
+  ]);
+  assert.deepEqual(analysis.crossovers.map(({ lower, upper, status }) => [lower, upper, status]), [
+    [10, 100, 'bracketed'],
+    [100, 1000, 'bracketed'],
+  ]);
+  assert.deepEqual(suggestMeasurements(analysis), [
+    { nodeCount: 55, reason: 'refine' },
+    { nodeCount: 550, reason: 'refine' },
+  ]);
+});
+
+test('preserves unresolved rankings, failures, and supporting chart series', () => {
+  const failure = {
+    workload: 'read', variant: 'B', nodeCount: 100, status: 'timeout', error: '<run expired>',
+  };
+  const analysis = analyzeTrials([
+    ...observations(10, 'A', 10), ...observations(10, 'B', 20),
+    ...observations(100, 'A', 40), failure,
+    ...observations(1000, 'A', 500), ...observations(1000, 'B', 300),
+  ]);
+  assert.deepEqual(analysis.crossovers.map(({ lower, upper, status }) => [lower, upper, status]), [
+    [10, 1000, 'unresolved'],
+  ]);
+  assert.deepEqual(suggestMeasurements(analysis), [{ nodeCount: 100, reason: 'resample' }]);
+  assert.deepEqual(analysis.failures, [failure]);
+  const report = renderReport(analysis);
+  assert.match(report, /firstRowsMs/);
+  assert.match(report, /lcpMs/);
+  assert.match(report, /unresolved/);
+  assert.match(report, /&lt;run expired&gt;/);
+  assert.doesNotMatch(report, /<run expired>/);
+});
+
+test('does not treat a tied or missing ranking as a proven reversal', () => {
+  const analysis = analyzeTrials([
+    ...observations(10, 'A', 10), ...observations(10, 'B', 20),
+    ...observations(100, 'A', 40), ...observations(100, 'B', 40),
+    ...observations(1000, 'A', 500), ...observations(1000, 'B', 900),
+  ]);
+  assert.equal(analysis.crossovers.length, 0);
+  assert.equal(analysis.comparisons[0].rankings[1].winner, null);
+});
+
+test('keeps read and import pairs separate and bounds additional work', () => {
+  function imports(size, variant, score) {
+    return observations(size, variant, score).map(entry => ({
+      ...entry, workload: 'import', metrics: { totalImportMs: score },
+    }));
+  }
+  const analysis = analyzeTrials([
+    ...observations(10, 'A', 5, 1), ...observations(10, 'B', 20, 1),
+    ...imports(100, 'A', 1), ...imports(100, 'B', 10),
+    ...imports(110, 'A', 10), ...imports(110, 'B', 1),
+  ]);
+  assert.equal(analysis.comparisons.length, 2);
+  assert.equal(analysis.crossovers[0].metric, 'totalImportMs');
+  assert.deepEqual(suggestMeasurements(analysis, { maxSizes: 1 }), [{ nodeCount: 105, reason: 'refine' }]);
+  assert.deepEqual(suggestMeasurements(analysis, { minWidth: 10, maxTrialsPerSize: 1 }), []);
+});
