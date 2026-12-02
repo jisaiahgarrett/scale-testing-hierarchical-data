@@ -121,3 +121,30 @@ test('compares first visible rows across every tested read variant with a color 
   assert.match(table, /scope="row">protobuf\/protobuf<\/th><td style="background-color:hsl\(0 .*?\)">30<\/td><td>200<\/td>/);
   assert.match(table, /scope="row">ltree\/path<\/th>(?:<td>—<\/td>){3}/);
 });
+
+test('reports independent stage p75 and sample counts and preserves paired overhead', () => {
+  const trial = (repetition, readTimingEnabled, firstRowsMs, postgresReadMs) => ({
+    workload: 'read', variant: 'protobuf/protobuf', nodeCount: 10_000, repetition, readTimingEnabled,
+    metrics: { firstRowsMs }, status: 'ok',
+    ...(readTimingEnabled && { timings: { server: { postgresReadMs, graphqlMs: 30, protobufEncodeMs: null } } }),
+  });
+  const analysis = analyzeTrials([
+    trial(1, true, 90, 1), trial(1, false, 100),
+    trial(2, false, 200), trial(2, true, 220, 4),
+    trial(3, true, 175, null),
+  ]);
+  assert.deepEqual(analysis.firstRowsComparison.readVariants, [
+    { variant: 'protobuf/protobuf', firstRowsMs: [200] },
+  ]);
+  assert.deepEqual(analysis.readTiming[0].variants[0].stages.server.postgresReadMs, { p75: 4, count: 2 });
+  assert.deepEqual(analysis.readTiming[0].variants[0].stages.server.protobufEncodeMs, { p75: null, count: 0 });
+  assert.deepEqual(analysis.readTiming[0].variants[0].overhead, {
+    control: { p75: 200, count: 2 }, timed: { p75: 220, count: 3 }, delta: { p75: 20, count: 2 },
+  });
+  const report = renderReport(analysis, { timingNodeCount: 10_000 });
+  assert.match(report, /Read timing breakdown/);
+  assert.match(report, /<details open><summary>10,000 nodes<\/summary>/);
+  assert.match(report, /PostgreSQL reads.*4.*n=2/);
+  assert.match(report, /Timed minus control/);
+  assert.match(report, /Control p75 only/);
+});

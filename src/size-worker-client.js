@@ -5,8 +5,8 @@ import { failedTrial, memoryFailure, trialSchedule } from './benchmark-cases.js'
 const defaultWorker = fileURLToPath(new URL('./size-worker.js', import.meta.url));
 const diagnosticLimit = 8192;
 
-function trialKey({ workload, variant, repetition }) {
-  return JSON.stringify([workload, variant, repetition]);
+function trialKey({ workload, variant, repetition, readTimingEnabled }) {
+  return JSON.stringify([workload, variant, repetition, readTimingEnabled]);
 }
 
 /** Preserve records delivered before a fatal worker exit and fill gaps from the same schedule. */

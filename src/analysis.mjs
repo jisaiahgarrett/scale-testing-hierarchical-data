@@ -1,4 +1,5 @@
 import { nearestRankP75, rankingPercentile as percentile } from './percentiles.js';
+import { analyzeReadTiming } from './read-timing-analysis.mjs';
 const primaryMetric = { read: 'firstRowsMs', import: 'totalImportMs' };
 const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a', '#00798a', '#9c7100'];
 const metricLabels = {
@@ -107,6 +108,8 @@ export function analyzeTrials(trials, { minSamples = 5 } = {}) {
   const failures = [];
   for (const trial of trials) {
     const { workload, variant, nodeCount, status, metrics } = trial;
+    if (status !== 'ok') failures.push(trial);
+    if (trial.readTimingEnabled === true) continue;
     const key = JSON.stringify([workload, variant, nodeCount]);
     if (!groups.has(key)) groups.set(key, { workload, variant, nodeCount, attempts: 0, samples: new Map() });
     const group = groups.get(key);
@@ -115,10 +118,7 @@ export function analyzeTrials(trials, { minSamples = 5 } = {}) {
     workloads.get(workload).variants.add(variant);
     workloads.get(workload).sizes.add(nodeCount);
 
-    if (status !== 'ok') {
-      failures.push(trial);
-      continue;
-    }
+    if (status !== 'ok') continue;
     for (const [metric, value] of Object.entries(metrics ?? {})) {
       if (!Number.isFinite(value)) continue;
       if (!group.samples.has(metric)) group.samples.set(metric, []);
@@ -165,6 +165,7 @@ export function analyzeTrials(trials, { minSamples = 5 } = {}) {
   return {
     series, comparisons, crossovers: findCrossovers(comparisons), failures,
     firstRowsComparison: { nodeCounts, readVariants },
+    readTiming: analyzeReadTiming(trials),
   };
 }
 
@@ -221,7 +222,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function renderFirstRowsComparison(comparison) {
+function renderFirstRowsComparison(comparison, timingLabel) {
   if (!comparison?.readVariants.length) return '';
   const { nodeCounts, readVariants } = comparison;
   const ranges = nodeCounts.map((_, index) => {
@@ -241,9 +242,67 @@ function renderFirstRowsComparison(comparison) {
     return `<tr><th scope="row">${escapeHtml(variant)}</th>${cells}</tr>`;
   }).join('');
   return `<div class="scroll"><table class="first-rows-comparison">
-<caption>Time to first visible rows at p75 (ms)</caption>
+<caption>Time to first visible rows at p75 (ms)${timingLabel}</caption>
 <thead><tr><th scope="col">Variant / node count</th>${heading}</tr></thead><tbody>${rows}</tbody></table></div>
 <p>Within each node count, green indicates faster times and red indicates slower times. — indicates no successful timing.</p>`;
+}
+
+const stageLabels = {
+  postgresReadMs: 'PostgreSQL reads',
+  storageJsonParseMs: 'Stored JSON parsing',
+  storageProtobufDecodeMs: 'Stored Protobuf decoding',
+  protobufEncodeMs: 'Protobuf encoding',
+  base64EncodeMs: 'Base64 encoding',
+  pathConversionMs: 'Path conversion',
+  graphqlMs: 'GraphQL execution',
+  responseJsonSerializeMs: 'Response JSON serialization',
+  requestStartMs: 'Request start',
+  responseStartMs: 'Response start',
+  responseEndMs: 'Response end',
+  responseJsonParseMs: 'Response JSON parsing',
+  apolloResultProcessingMs: 'Apollo result processing',
+  apolloCacheWriteMs: 'Apollo cache writes',
+  base64DecodeMs: 'Base64 decoding',
+  protobufDecodeMs: 'Protobuf decoding',
+  storedJsonParseMs: 'Stored JSON payload parsing',
+  dataToFirstRowsMs: 'Data available to first visible rows',
+};
+
+function timingCell(result) {
+  if (!result?.count) return '<td>— <small>n=0</small></td>';
+  const value = result.p75.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  return `<td>${value} <small>n=${result.count}</small></td>`;
+}
+
+function renderReadTiming(sizes, selectedNodeCount) {
+  if (!sizes?.length) return '';
+  const selected = sizes.some(({ nodeCount }) => nodeCount === selectedNodeCount)
+    ? selectedNodeCount : sizes.at(-1).nodeCount;
+  const tables = sizes.map(({ nodeCount, variants }) => {
+    const rows = [`<tr><th scope="row">Time to first visible rows</th>${variants
+      .map(variant => timingCell(variant.firstRows)).join('')}</tr>`];
+    for (const group of ['server', 'network', 'browser']) {
+      const stages = new Set(variants.flatMap(variant => Object.keys(variant.stages[group] ?? {})));
+      for (const stage of stages) {
+        const label = escapeHtml(stageLabels[stage] ?? stage);
+        rows.push(`<tr><th scope="row">${group} · ${label}</th>${variants
+          .map(variant => timingCell(variant.stages[group]?.[stage])).join('')}</tr>`);
+      }
+    }
+    const columns = variants.map(variant => `<th scope="col">${escapeHtml(variant.variant)}</th>`).join('');
+    const overhead = variants.some(variant => variant.overhead) ? `<div class="scroll"><table>
+<caption>Instrumentation overhead at p75 (ms)</caption>
+<thead><tr><th scope="col">Variant</th><th scope="col">Control</th><th scope="col">Timed</th><th scope="col">Timed minus control, paired</th></tr></thead>
+<tbody>${variants.map(({ variant, overhead }) => `<tr><th scope="row">${escapeHtml(variant)}</th>${timingCell(overhead?.control)}${timingCell(overhead?.timed)}${timingCell(overhead?.delta)}</tr>`).join('')}</tbody>
+</table></div>` : '';
+    return `<details${nodeCount === selected ? ' open' : ''}><summary>${nodeCount.toLocaleString('en-US')} nodes</summary>
+<div class="scroll"><table><caption>Instrumented reads at p75 (ms)</caption>
+<thead><tr><th scope="col">Stage</th>${columns}</tr></thead><tbody>${rows.join('')}</tbody></table></div>
+${overhead}</details>`;
+  }).join('');
+  return `<h2>Read timing breakdown</h2>
+<p>Sample counts appear beside each p75. Stages can overlap and their percentiles may come from different trials. Network milestones are relative to page navigation. Apollo result processing includes cache writes and result delivery. Paired deltas use trials with both a control and a timed result.</p>
+${tables}`;
 }
 
 function renderChart(workload, metric, series, ranges, variantColors) {
@@ -286,7 +345,7 @@ function renderChart(workload, metric, series, ranges, variantColors) {
   return `<section data-metric="${escapeHtml(metric)}"><h3>${title}</h3><svg viewBox="0 0 720 260" role="img" aria-label="${escapeHtml(workload)} · p75 ${title} by node count">${bands}${yLabels}${xLabels}${marks}<text x="370" y="254" text-anchor="middle">Distinct nodes (log scale)</text></svg><ul class="legend">${legend}</ul></section>`;
 }
 
-export function renderReport(analysis, { title = 'Hierarchy benchmark results', metadata } = {}) {
+export function renderReport(analysis, { title = 'Hierarchy benchmark results', metadata, timingNodeCount } = {}) {
   const charts = new Map();
   const variantsByWorkload = new Map();
   for (const series of analysis.series) {
@@ -317,6 +376,8 @@ export function renderReport(analysis, { title = 'Hierarchy benchmark results', 
   const name = escapeHtml(title);
   const settings = metadata === undefined ? '' :
     `<details><summary>Run settings and environment</summary><pre>${escapeHtml(JSON.stringify(metadata, null, 2))}</pre></details>`;
+  const timingLabel = analysis.readTiming?.some(size => size.variants.some(variant => variant.overhead))
+    ? ' · Control p75 only' : analysis.readTiming?.length ? ' · Timed reads' : '';
   return `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${name}</title>
@@ -334,7 +395,8 @@ table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;b
 <p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. The intervals are exploratory and pointwise across repeated comparisons. Shaded bands mark crossover brackets between measured sizes. Overlapping brackets are listed individually below.</p>
 ${settings}
 <p>The Event Timing observer uses the 16 ms minimum threshold for regular events and also observes first input. INP is missing when no value is reported during the trial.</p>
-${renderFirstRowsComparison(analysis.firstRowsComparison)}
+${renderFirstRowsComparison(analysis.firstRowsComparison, timingLabel)}
+${renderReadTiming(analysis.readTiming, timingNodeCount)}
 <div class="charts">${sections}</div>
 <h2>Crossover ranges</h2>
 <div class="scroll"><table><thead><tr><th>Workload</th><th>Variants</th><th>Node-count range</th><th>Lower p75 at each end</th><th>Status</th></tr></thead><tbody>${ranges || '<tr><td colspan="5">No observed reversals</td></tr>'}</tbody></table></div>

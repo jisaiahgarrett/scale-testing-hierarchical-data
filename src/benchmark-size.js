@@ -38,10 +38,10 @@ async function verifyRead({ baseUrl, hierarchyId, responseFormat, nodeCount, exp
 
 export async function measureSize({
   browser, baseUrl, fixtureDirectory, nodeCount, repetitions, seed, timeoutMs,
-  batch = 0, readTiming = false, measureImport, db = prisma, onTrial, onCommit,
+  batch = 0, readTiming = false, compareReadTiming = false, measureImport, db = prisma, onTrial, onCommit,
 }) {
   const workbookPath = join(fixtureDirectory, `hierarchy-${nodeCount}.xlsx`);
-  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch }, Boolean(measureImport));
+  const schedule = trialSchedule({ nodeCount, repetitions, seed, batch, compareReadTiming }, Boolean(measureImport));
   const trials = [];
   async function record(trial) {
     trials.push(trial);
@@ -85,7 +85,7 @@ export async function measureSize({
     }
 
     for (const candidate of schedule) {
-      const { workload, variant, storage, responseFormat, repetition } = candidate;
+      const { workload, variant, storage, responseFormat, repetition, readTimingEnabled } = candidate;
       let trialRecord;
       try {
         if (workload === 'import') {
@@ -96,9 +96,14 @@ export async function measureSize({
           const failure = errors.get(variant) ?? errors.get(storage);
           if (failure) throw failure;
           const { timings, ...metrics } = await measureRead({
-            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs, readTiming,
+            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs,
+            readTiming: readTimingEnabled ?? readTiming,
           });
-          trialRecord = { workload, variant, nodeCount, repetition, status: 'ok', metrics, ...(timings && { timings }) };
+          trialRecord = {
+            workload, variant, nodeCount, repetition, status: 'ok', metrics,
+            ...(timings && { timings }),
+            ...(readTimingEnabled !== undefined && { readTimingEnabled }),
+          };
         }
       } catch (error) {
         trialRecord = failedTrial(candidate, nodeCount, error);

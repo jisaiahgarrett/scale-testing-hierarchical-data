@@ -23,3 +23,15 @@ for (const mode of ['memory', 'signal']) {
     }
   });
 }
+
+test('recovers a failed control read independently of its completed timed pair', async () => {
+  const trials = await runSizeWorker({
+    nodeCount: 10, repetitions: 1, seed: 2, mode: 'signal', compareReadTiming: true,
+  }, { workerFile });
+  const pair = trials.filter(trial => trial.variant === 'adjacency/typed');
+  assert.equal(pair.length, 2);
+  assert.equal(pair.find(trial => trial.readTimingEnabled).status, 'ok');
+  assert.equal(pair.find(trial => !trial.readTimingEnabled).status, 'error');
+  assert.ok(trials.every(trial => typeof trial.readTimingEnabled === 'boolean'));
+  assert.ok(trials.every(trial => trial.workload === 'read'));
+});
