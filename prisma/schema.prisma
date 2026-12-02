@@ -12,6 +12,7 @@ model Hierarchy {
   nodeCount Int
   storage   String
   nodes     AdjacencyNode[]
+  json      JsonHierarchy?
   protobuf  ProtobufHierarchy?
   ltree     LtreeNode[]
 }
@@ -46,4 +47,10 @@ model AdjacencyNode {
 
   @@id([hierarchyId, id])
   @@index([hierarchyId, sortOrder])
+}
+
+model JsonHierarchy {
+  hierarchyId String    @id @db.Uuid
+  hierarchy   Hierarchy @relation(fields: [hierarchyId], references: [id], onDelete: Cascade)
+  payload     String    @db.Text
 }
