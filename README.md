@@ -57,7 +57,7 @@ The seventh combination stores one PostgreSQL `ltree` path per node and returns 
 
 Fetch the complete hierarchy and render it with the same React and virtualized TanStack table. Use equivalent Apollo cache state across response formats. Start with branches collapsed and expand a fixed branch from the data already in memory. Run automated Chromium locally against PostgreSQL with fresh browser contexts, empty Apollo caches, warmed server and database, and consistent HTTP compression. Record the environment with the results.
 
-Use p75 time to first visible rows as the primary read metric. Also report LCP, INP, CLS, transferred bytes, and uncompressed response size.
+Use p75 time to first visible rows as the primary read metric. Also report LCP, INP, CLS, transferred bytes, and uncompressed response size. The Event Timing observer uses the 16 ms minimum threshold for regular events and also observes first input. Lab INP is null when no value is reported during the trial. [INP measurement details](https://web.dev/articles/inp)
 
 ## Import benchmark
 
@@ -67,6 +67,8 @@ Database footprint sums PostgreSQL value sizes for the hierarchy's committed row
 
 ## Scale sweep
 
-Start with 10, 100, 1,000, 10,000, and 100,000 nodes and 20 measured runs per combination and size. Make the ceiling and repetition count configurable and randomize trial order. Use up to eight additional measurement batches by default. Chart the results and refine intervals with reliable pairwise ranking reversals through additional measurements. Show crossover ranges, unresolved intervals, timeouts, and memory failures at their measured sizes.
+Start with 10, 100, 1,000, 10,000, and 100,000 nodes and 20 measured runs per combination and size. Make the ceiling and repetition count configurable and randomize trial order. Use up to eight additional measurement batches by default. Chart the results and refine intervals with reliable pairwise ranking reversals through additional measurements. Show crossover ranges, unresolved intervals, timeouts, and memory failures at their measured sizes. Each size runs in a supervised process. If it exits, the benchmark preserves completed observations and reports unsent trials as failures. An unexplained kill remains an error because the signal alone does not identify its cause. A forced exit between database commit and acknowledgment can leave a benchmark hierarchy in the database.
+
+The `--timeout-ms` setting controls page, GraphQL, and startup health checks. Imports use the applicable database transaction limits.
 
 See the [glossary](GLOSSARY.md) for dataset and benchmark terminology.

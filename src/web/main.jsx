@@ -4,8 +4,7 @@ import { ApolloClient, HttpLink, InMemoryCache, gql } from '@apollo/client';
 import { ApolloProvider, useQuery } from '@apollo/client/react';
 import { flexRender, getCoreRowModel, getExpandedRowModel, useReactTable } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { decodeNodes } from '../protobuf.js';
-import { fromPathRecords } from '../paths.js';
+import { hierarchyNodes, hierarchyOperation, hierarchyVariables } from '../hierarchy-response.js';
 import './styles.css';
 
 const client = new ApolloClient({
@@ -13,17 +12,7 @@ const client = new ApolloClient({
   cache: new InMemoryCache({ typePolicies: { Node: { keyFields: false } } }),
 });
 
-const hierarchyQuery = gql`
-  query Hierarchy($id: ID!, $typed: Boolean!, $protobuf: Boolean!, $paths: Boolean!) {
-    hierarchy(id: $id) {
-      id
-      nodeCount
-      nodes @include(if: $typed) { id parentId label description sortOrder }
-      protobuf @include(if: $protobuf)
-      paths @include(if: $paths) { path label description sortOrder }
-    }
-  }
-`;
+const hierarchyQuery = gql(hierarchyOperation);
 
 function buildTree(records) {
   const nodes = new Map(records.map(record => [record.id, { ...record, children: [] }]));
@@ -115,19 +104,10 @@ function HierarchyTable({ records }) {
 
 function Hierarchy({ id, payload }) {
   const { data, error, loading } = useQuery(hierarchyQuery, {
-    variables: { id, typed: payload === 'typed', protobuf: payload === 'protobuf', paths: payload === 'path' },
+    variables: hierarchyVariables(id, payload),
   });
   const hierarchy = data?.hierarchy;
-  const records = useMemo(() => {
-    if (hierarchy?.paths) return fromPathRecords(hierarchy.paths);
-    if (hierarchy?.protobuf) {
-      const bytes = Uint8Array.fromBase64
-        ? Uint8Array.fromBase64(hierarchy.protobuf)
-        : Uint8Array.from(atob(hierarchy.protobuf), char => char.charCodeAt(0));
-      return decodeNodes(bytes);
-    }
-    return hierarchy?.nodes;
-  }, [hierarchy]);
+  const records = useMemo(() => hierarchyNodes(hierarchy), [hierarchy]);
   if (loading) return <p role="status">Loading hierarchy…</p>;
   if (error) return <p role="alert">{error.message}</p>;
   if (!hierarchy) return <p role="alert">Hierarchy not found.</p>;

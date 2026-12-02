@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { availableParallelism, arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
@@ -7,162 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { renderReport, runRefinement } from './analysis.mjs';
-import { seededRandom, writeFixture } from './benchmark-fixture.js';
-import { measureImport as measureWorkbookImport } from './import-benchmark.js';
-import { fromPathRecords } from './paths.js';
-import { decodeNodes } from './protobuf.js';
-import { measureRead, warmRead } from './read-benchmark.js';
-import { prepareHierarchy, prisma, storageFormats, writeHierarchy } from './storage.js';
-import { readWorkbook } from './workbook.js';
+import { runSizeWorker } from './size-worker-client.js';
+import { prisma } from './storage.js';
 
-const responseFields = {
-  typed: 'nodes { id parentId label description sortOrder }',
-  protobuf: 'protobuf',
-  path: 'paths { path label description sortOrder }',
-};
-
-const readCases = storageFormats.flatMap(storage =>
-  (storage === 'ltree' ? ['path'] : ['typed', 'protobuf']).map(responseFormat => ({
-    workload: 'read',
-    variant: `${storage}/${responseFormat}`,
-    storage,
-    responseFormat,
-  })),
-);
-
-function digestNodes(nodes) {
-  const hash = createHash('sha256');
-  for (const { id, parentId, label, description, sortOrder } of nodes) {
-    hash.update(JSON.stringify([id, parentId, label, description, sortOrder]));
-  }
-  return hash.digest('hex');
-}
-
-async function verifyRead({ baseUrl, hierarchyId, responseFormat, nodeCount, expectedDigest, timeoutMs }) {
-  const result = await fetch(new URL('/graphql', baseUrl), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query: `query Verify($id: ID!) { hierarchy(id: $id) {
-        nodeCount ${responseFields[responseFormat]}
-      } }`,
-      variables: { id: hierarchyId },
-    }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!result.ok) throw new Error(`GraphQL verification returned HTTP ${result.status}`);
-  const { data, errors } = await result.json();
-  if (errors?.length) throw new Error(errors.map(error => error.message).join('; '));
-  const hierarchy = data?.hierarchy;
-  if (hierarchy?.nodeCount !== nodeCount) throw new Error('Unexpected hierarchy size');
-  let nodes;
-  if (responseFormat === 'protobuf') {
-    nodes = decodeNodes(Buffer.from(hierarchy.protobuf, 'base64'));
-  } else if (responseFormat === 'path') {
-    nodes = fromPathRecords(hierarchy.paths);
-  } else {
-    nodes = hierarchy.nodes;
-  }
-  if (nodes.length !== nodeCount || digestNodes(nodes) !== expectedDigest) {
-    throw new Error('GraphQL hierarchy differs from the workbook');
-  }
-}
-
-function shuffledTrials(cases, repetitions, seed) {
-  const random = seededRandom(seed);
-  const trials = Array.from({ length: repetitions }, (_, index) =>
-    cases.map(candidate => ({ ...candidate, repetition: index + 1 })),
-  ).flat();
-  for (let index = trials.length - 1; index > 0; index--) {
-    const other = Math.floor(random() * (index + 1));
-    [trials[index], trials[other]] = [trials[other], trials[index]];
-  }
-  return trials;
-}
-
-function failedTrial({ workload, variant, repetition }, nodeCount, error) {
-  const message = error?.message ?? String(error);
-  let status = 'error';
-  if (error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT' ||
-      error?.cause?.code === 'ETIMEDOUT') status = 'timeout';
-  if (/out of memory|heap limit|allocation failed|(?:^|\s)ENOMEM(?:\s|$)/i.test(message)) status = 'memory';
-  return { workload, variant, nodeCount, repetition, status, error: message };
-}
-
-export async function measureSize({
-  browser, baseUrl, fixtureDirectory, nodeCount, repetitions, seed, timeoutMs,
-  batch = 0, measureImport, db = prisma,
-}) {
-  const workbookPath = join(fixtureDirectory, `hierarchy-${nodeCount}.xlsx`);
-  const cases = [...readCases];
-  if (measureImport) {
-    for (const storage of storageFormats) {
-      cases.push({ workload: 'import', variant: storage, storage });
-    }
-  }
-  const schedule = shuffledTrials(cases, repetitions, seed ^ nodeCount ^ Math.imul(batch, 0x9E3779B9));
-  const hierarchyIds = new Map();
-  const errors = new Map();
-
-  try {
-    let nodes;
-    try {
-      await writeFixture({ path: workbookPath, nodeCount, seed });
-      nodes = await readWorkbook(workbookPath);
-      if (nodes.length !== nodeCount) throw new Error(`Expected ${nodeCount} nodes, imported ${nodes.length}`);
-    } catch (error) {
-      return schedule.map(candidate => failedTrial(candidate, nodeCount, error));
-    }
-
-    const expectedDigest = digestNodes(nodes);
-    for (const storage of storageFormats) {
-      try {
-        const hierarchy = await writeHierarchy(prepareHierarchy(nodes, storage), db);
-        hierarchyIds.set(storage, hierarchy.id);
-      } catch (error) {
-        errors.set(storage, error);
-      }
-    }
-    nodes = null;
-
-    for (const { storage, responseFormat, variant } of readCases) {
-      if (errors.has(storage)) continue;
-      const options = { browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs };
-      try {
-        await verifyRead({ ...options, nodeCount, expectedDigest });
-        await warmRead(options);
-      } catch (error) {
-        errors.set(variant, error);
-      }
-    }
-
-    const trials = [];
-    for (const candidate of schedule) {
-      const { workload, variant, storage, responseFormat, repetition } = candidate;
-      try {
-        if (workload === 'import') {
-          const { hierarchyId: _hierarchyId, ...trial } = await measureImport({ workbookPath, storage, db });
-          if (trial.nodeCount !== nodeCount) throw new Error('Workbook import reported an unexpected node count');
-          trials.push({ ...trial, repetition });
-        } else {
-          const failure = errors.get(variant) ?? errors.get(storage);
-          if (failure) throw failure;
-          const metrics = await measureRead({
-            browser, baseUrl, hierarchyId: hierarchyIds.get(storage), responseFormat, timeoutMs,
-          });
-          trials.push({ workload, variant, nodeCount, repetition, status: 'ok', metrics });
-        }
-      } catch (error) {
-        trials.push(failedTrial(candidate, nodeCount, error));
-      }
-    }
-    return trials;
-  } finally {
-    if (hierarchyIds.size) {
-      await db.hierarchy.deleteMany({ where: { id: { in: [...hierarchyIds.values()] } } });
-    }
-  }
-}
+export { measureSize } from './benchmark-size.js';
 
 export function scaleSizes(maxNodes) {
   const sizes = [];
@@ -211,7 +58,6 @@ export function benchmarkOptions(args = process.argv.slice(2), env = process.env
 export async function withBenchmark(options, run) {
   const { baseUrl, timeoutMs, seed, maxNodes, repetitions, refinementSizes } = options;
   const fixtureDirectory = await mkdtemp(join(tmpdir(), 'hierarchy-fixtures-'));
-  let browser;
   try {
     const health = await fetch(new URL('/health', baseUrl), { signal: AbortSignal.timeout(timeoutMs) });
     if (!health.ok) throw new Error(`Benchmark app returned HTTP ${health.status} from /health`);
@@ -221,7 +67,9 @@ export async function withBenchmark(options, run) {
         current_setting('effective_cache_size') AS "effectiveCacheSize",
         current_setting('max_connections') AS "maxConnections"
     `;
-    browser = await chromium.launch();
+    const browser = await chromium.launch();
+    const browserVersion = browser.version();
+    await browser.close();
     const require = createRequire(import.meta.url);
     const metadata = {
       startedAt: new Date().toISOString(),
@@ -242,7 +90,7 @@ export async function withBenchmark(options, run) {
       },
       browser: {
         engine: 'Chromium',
-        version: browser.version(),
+        version: browserVersion,
         playwright: require('playwright/package.json').version,
         viewport: { width: 1280, height: 720 },
       },
@@ -250,20 +98,17 @@ export async function withBenchmark(options, run) {
     };
     return await run({
       metadata,
-      measureSize: overrides => measureSize({
-        browser, baseUrl, fixtureDirectory, repetitions, seed, timeoutMs,
-        measureImport: measureWorkbookImport, ...overrides,
+      measureSize: overrides => runSizeWorker({
+        baseUrl, fixtureDirectory, repetitions, seed, timeoutMs, ...overrides,
+      }, {
+        cleanup: ids => prisma.hierarchy.deleteMany({ where: { id: { in: ids } } }),
       }),
     });
   } finally {
     try {
-      await browser?.close();
+      await prisma.$disconnect();
     } finally {
-      try {
-        await prisma.$disconnect();
-      } finally {
-        await rm(fixtureDirectory, { recursive: true, force: true });
-      }
+      await rm(fixtureDirectory, { recursive: true, force: true });
     }
   }
 }
@@ -284,7 +129,7 @@ async function saveArtifact(outputDirectory, name, contents) {
 async function main() {
   const options = benchmarkOptions();
   if (options.help) {
-    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--refinement-sizes 8] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL]');
+    console.log('Usage: npm run benchmark -- [--max-nodes 100000] [--repetitions 20] [--refinement-sizes 8] [--seed 1] [--timeout-ms 30000] [--output-dir results] [--url URL]\n--timeout-ms applies to page, GraphQL, and startup health checks. Imports use their database transaction limits.');
     return;
   }
   await withBenchmark(options, async ({ metadata, measureSize }) => {

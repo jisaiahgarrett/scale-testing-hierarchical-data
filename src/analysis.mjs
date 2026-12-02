@@ -1,4 +1,4 @@
-const percentile = 0.75;
+import { nearestRankP75, rankingPercentile as percentile } from './percentiles.js';
 const primaryMetric = { read: 'firstRowsMs', import: 'totalImportMs' };
 const colors = ['#2159b8', '#a64519', '#167351', '#7244a1', '#a22a63', '#54691a', '#00798a'];
 const metricLabels = {
@@ -45,7 +45,7 @@ function summarize(values, indicesByCount) {
   const [lowerIndex, upperIndex] = indicesByCount.get(sorted.length);
   return {
     count: sorted.length,
-    p75: sorted[Math.ceil(percentile * sorted.length) - 1],
+    p75: nearestRankP75(sorted),
     lower: sorted[lowerIndex] ?? null,
     upper: sorted[upperIndex] ?? null,
   };
@@ -296,6 +296,7 @@ table{border-spacing:0;width:100%;text-align:left} td,th{padding:.55rem .75rem;b
 <body><h1>${name}</h1>
 <p>Points show the observed 75th percentile for successful trials. A ranking requires non-overlapping, pointwise 95% order-statistic intervals for p75. The intervals are exploratory and pointwise across repeated comparisons. Shaded bands mark crossover brackets between measured sizes. Overlapping brackets are listed individually below.</p>
 ${settings}
+<p>The Event Timing observer uses the 16 ms minimum threshold for regular events and also observes first input. INP is missing when no value is reported during the trial.</p>
 <div class="charts">${sections}</div>
 <h2>Crossover ranges</h2>
 <div class="scroll"><table><thead><tr><th>Workload</th><th>Variants</th><th>Node-count range</th><th>Lower p75 at each end</th><th>Status</th></tr></thead><tbody>${ranges || '<tr><td colspan="5">No observed reversals</td></tr>'}</tbody></table></div>

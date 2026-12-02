@@ -47,6 +47,7 @@ model AdjacencyNode {
 
   @@id([hierarchyId, id])
   @@index([hierarchyId, sortOrder])
+  @@index([hierarchyId, parentId])
 }
 
 model JsonHierarchy {

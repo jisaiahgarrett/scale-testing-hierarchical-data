@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Prisma } from '@prisma/client';
+import { nearestRankP75 } from './percentiles.js';
 import { prisma, prepareHierarchy, storageFormats, writeHierarchy } from './storage.js';
 import { readWorkbook } from './workbook.js';
 
@@ -34,7 +35,7 @@ async function measureFootprint(hierarchy, db) {
   return Number(bytes);
 }
 
-export async function measureImport({ workbookPath, storage, db = prisma, retain = false }) {
+export async function measureImport({ workbookPath, storage, db = prisma, retain = false, onCommit }) {
   const start = performance.now();
   const nodes = await readWorkbook(workbookPath);
   const parsed = performance.now();
@@ -45,6 +46,7 @@ export async function measureImport({ workbookPath, storage, db = prisma, retain
 
   let keepHierarchy = false;
   try {
+    await onCommit?.(hierarchy.id);
     const databaseFootprintBytes = await measureFootprint(hierarchy, db);
     keepHierarchy = retain;
     return {
@@ -82,7 +84,7 @@ function randomTrialOrder(repetitions, seed) {
 function summarizeImports(trials) {
   return storageFormats.map(variant => {
     const samples = trials.filter(trial => trial.variant === variant).map(trial => trial.metrics);
-    const p75 = (key) => samples.map(sample => sample[key]).sort((a, b) => a - b)[Math.ceil(samples.length * 0.75) - 1];
+    const p75 = (key) => nearestRankP75(samples.map(sample => sample[key]).sort((a, b) => a - b));
     return {
       variant,
       sampleCount: samples.length,

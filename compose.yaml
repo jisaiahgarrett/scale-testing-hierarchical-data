@@ -14,7 +14,6 @@ services:
       retries: 30
 
   schema:
-    image: hierarchy-benchmark-app
     build:
       context: .
       target: application
@@ -26,7 +25,6 @@ services:
         condition: service_healthy
 
   app:
-    image: hierarchy-benchmark-app
     build:
       context: .
       target: application
