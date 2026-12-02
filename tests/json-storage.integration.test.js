@@ -49,6 +49,20 @@ test('JSON text and adjacency imports return the same ordered nodes through Grap
       assert.equal(data.hierarchy.storage, storage);
       results.push({ nodeCount: data.hierarchy.nodeCount, nodes: data.hierarchy.nodes });
     }
+    const fastResponse = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Benchmark-Read-Timing': '1' },
+      body: JSON.stringify({
+        query: 'query ($id: ID!) { hierarchy(id: $id) { jsonText } }',
+        variables: { id: importedIds[1] },
+      }),
+    });
+    assert.equal(fastResponse.status, 200);
+    const { data: fastData, errors: fastErrors } = await fastResponse.json();
+    assert.equal(fastErrors, undefined);
+    assert.equal(fastData.hierarchy.jsonText, JSON.stringify(results[1].nodes));
+    assert.match(fastResponse.headers.get('server-timing'), /postgresReadMs;dur=/);
+    assert.doesNotMatch(fastResponse.headers.get('server-timing'), /storageJsonParseMs|protobufEncodeMs/);
     assert.deepEqual(results[1], results[0]);
     assert.deepEqual(results[1], {
       nodeCount: 4,
